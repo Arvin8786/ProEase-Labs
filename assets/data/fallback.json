@@ -1,7 +1,7 @@
 {
  "ok": true,
  "source": "fallback",
- "updatedAt": "2026-12-06T12:14:41Z",
+ "updatedAt": "2026-12-06T12:16:59Z",
  "company": {
   "brand_name": "ProEase Labs",
   "brand_tagline": "Operational software for SMEs",
@@ -9,6 +9,7 @@
   "hero_eyebrow": "Built from real SAP floor experience",
   "hero_headline": "Enterprise-grade operational discipline. Priced for SMEs.",
   "hero_subheadline": "ProEase Labs turns the procedures big companies run inside SAP — goods receiving, stock issuance, cycle counts, maker-checker approvals and audit trails — into lean software your team can run from day one. No six-month consultants. No per-seat licensing traps.",
+  "featured_product_slug": "proease-plus",
   "hero_primary_cta": "Explore ProEase+",
   "hero_primary_link": "#/product/proease-plus",
   "hero_secondary_cta": "Request a Custom Build",

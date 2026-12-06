@@ -170,7 +170,8 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('ProEase CMS')
     .addItem('1. Set up / repair tabs', 'setupSheets')
-    .addItem('Clear website cache', 'clearCache')
+    .addItem('Check my content for mistakes', 'checkContent')
+    .addItem('Publish changes now (clear cache)', 'clearCache')
     .addItem('Preview JSON (logs)', 'previewJson')
     .addToUi();
 }
@@ -205,6 +206,37 @@ function setupSheets() {
 
   clearCache();
   try { SpreadsheetApp.getUi().alert('ProEase CMS is ready. Next: Deploy > New deployment > Web app.'); } catch (ignore) {}
+}
+
+/**
+ * Looks for the usual content mistakes and reports them in a dialog.
+ * Run from the menu: ProEase CMS > Check my content for mistakes.
+ */
+function checkContent() {
+  var cms = getCms_(true), co = cms.company, issues = [], seen = {};
+  function need(k) { if (!co[k]) issues.push('Company_Profile: "' + k + '" is empty.'); }
+  ['hero_headline', 'hero_subheadline', 'contact_email', 'whatsapp_number'].forEach(need);
+  if (co.whatsapp_number && !/^\d{8,15}$/.test(co.whatsapp_number)) issues.push('whatsapp_number must be digits only with the country code, no + or spaces (example 60123456789).');
+  if (co.contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(co.contact_email)) issues.push('contact_email does not look like an email address.');
+  ['linkedin_url', 'instagram_url', 'tiktok_url', 'youtube_url'].forEach(function (k) {
+    if (co[k] && !/^https?:\/\//i.test(co[k])) issues.push(k + ' must start with https://');
+  });
+  if (co.featured_product_slug && !cms.products.some(function (p) { return p.Slug === slugify_(co.featured_product_slug); })) {
+    issues.push('featured_product_slug "' + co.featured_product_slug + '" does not match any visible product Slug.');
+  }
+  cms.products.forEach(function (p) {
+    var n = p.Product_Name;
+    if (seen[p.Slug]) issues.push('Products: duplicate Slug "' + p.Slug + '".'); seen[p.Slug] = 1;
+    ['Tagline', 'Short_Description', 'Status', 'Category'].forEach(function (k) { if (!p[k]) issues.push(n + ': "' + k + '" is empty.'); });
+    for (var i = 1; i <= 6; i++) {
+      var url = p['Tier' + i + '_Checkout_URL'];
+      if (url && !/^https?:\/\//i.test(url) && url.charAt(0) !== '#') issues.push(n + ': Tier' + i + '_Checkout_URL must start with https://');
+      if (p['Tier' + i + '_Name'] && !p['Tier' + i + '_Price']) issues.push(n + ': Tier' + i + ' has a name but no price.');
+    }
+  });
+  var msg = issues.length ? issues.length + ' thing(s) to fix:\n\n- ' + issues.join('\n- ') : 'No problems found. ' + cms.products.length + ' visible products, ready to go.';
+  try { SpreadsheetApp.getUi().alert('Content check', msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (ignore) { Logger.log(msg); }
+  return issues;
 }
 
 function clearCache() {
