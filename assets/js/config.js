@@ -11,7 +11,7 @@ window.PROEASE_CONFIG = {
   FALLBACK_URL: './assets/data/fallback.json',
 
   // localStorage cache. Cached content shows instantly; fresh content swaps in behind it.
-  CACHE_KEY: 'proease_cms_v1',
+  CACHE_KEY: 'proease_cms_v2',
   CACHE_MAX_AGE_MS: 10 * 60 * 1000,   // re-check the sheet at most every 10 minutes
   FETCH_TIMEOUT_MS: 12000
 };
