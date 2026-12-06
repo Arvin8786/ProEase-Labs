@@ -71,11 +71,26 @@
 
   function footerHtml() {
     var co = Data.co;
-    var legal = co('footer_legal', '© {year} ProEase Labs.').replace('{year}', new Date().getFullYear());
-    return '<footer class="foot"><div><strong>' + esc(co('brand_name', 'ProEase Labs')) + '</strong><p>' + esc(co('footer_text')) + '</p>' +
-      (co('location') ? '<p class="muted">' + icon('pin') + esc(co('location')) + '</p>' : '') +
-      (co('business_hours') ? '<p class="muted">' + icon('clock') + esc(co('business_hours')) + '</p>' : '') + '</div>' +
-      '<p class="legal">' + esc(legal) + '</p></footer>';
+    var legal = co('footer_legal', '\u00a9 {year} ProEase Labs.').replace('{year}', new Date().getFullYear());
+    var col = function (title, links) { return links ? '<div class="fcol"><h4>' + title + '</h4><ul>' + links + '</ul></div>' : ''; };
+    var li = function (p) { return '<li><a href="#/product/' + esc(p.Slug) + '">' + esc(p.Product_Name) + '</a></li>'; };
+    var wa = Data.whatsapp();
+    var socials = [['linkedin_url', 'linkedin', 'LinkedIn'], ['instagram_url', 'instagram', 'Instagram'],
+      ['tiktok_url', 'tiktok', 'TikTok'], ['youtube_url', 'youtube', 'YouTube']].map(function (s) {
+      var u = U.safeUrl(co(s[0]));
+      return u ? '<a class="soc" href="' + esc(u) + '" target="_blank" rel="noopener" aria-label="' + s[2] + '">' + icon(s[1]) + '</a>' : '';
+    }).join('');
+    var contact = (co('contact_email') ? '<li><a href="mailto:' + esc(co('contact_email')) + '">' + esc(co('contact_email')) + '</a></li>' : '') +
+      (wa ? '<li><a href="' + esc(wa) + '" target="_blank" rel="noopener">WhatsApp</a></li>' : '') +
+      (co('business_hours') ? '<li class="muted-li">' + esc(co('business_hours')) + '</li>' : '') +
+      (co('location') ? '<li class="muted-li">' + esc(co('location')) + '</li>' : '');
+    return '<footer class="foot"><div class="foot-grid"><div class="fbrand"><a class="brand" href="#/"><span class="brand-mark"><img src="./assets/img/logo-mark.png" alt=""></span>' +
+      '<span class="brand-txt"><strong>' + brandName(co('brand_name', 'ProEase Labs')) + '</strong></span></a>' +
+      '<p>' + esc(co('footer_text')) + '</p>' + (socials ? '<div class="socials">' + socials + '</div>' : '') + '</div>' +
+      col('Business Suite', Data.suite().map(li).join('')) +
+      col('Apps &amp; Prototypes', Data.apps().map(li).join('')) +
+      col('Company', '<li><a href="#/custom-build">Custom Software Build</a></li><li><a href="#/">Studio Home</a></li>' + contact) +
+      '</div><div class="foot-bar"><span>' + esc(legal) + '</span></div></footer>';
   }
 
   /* ---------------------------- routing ---------------------------- */
@@ -105,10 +120,26 @@
     }
     main.innerHTML = '<div class="page">' + html + footerHtml() + '</div>';
     renderSidebar();
+    renderChrome();
     bindPage(r);
     reveal();
     if (!keepScroll) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
     current = r;
+  }
+
+  /** Top-bar CTA and the phone action bar (labels/links come from the sheet). */
+  function renderChrome() {
+    var cta = document.getElementById('top-cta');
+    if (cta) cta.textContent = Data.co('topbar_cta', 'Request a Build');
+    var bar = document.getElementById('mbar');
+    if (!bar) return;
+    var wa = Data.whatsapp();
+    bar.innerHTML = (wa ? '<a class="btn btn-wa" href="' + esc(wa) + '" target="_blank" rel="noopener">' + icon('whatsapp') + 'WhatsApp</a>' : '') +
+      '<button type="button" class="btn btn-primary" id="mbar-cta">Enquire now</button>';
+    U.$('#mbar-cta', bar).addEventListener('click', function () {
+      var f = document.getElementById('enquire');
+      if (f) U.scrollToEl(f); else location.hash = '#/custom-build';
+    });
   }
 
   /** Gentle fade-up for sections as they scroll into view. */
