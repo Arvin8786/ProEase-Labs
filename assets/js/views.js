@@ -82,7 +82,8 @@
     var dna = U.pairs(co('dna_points'));
     var services = U.pairs(co('custom_services'));
 
-    var flagship = suite.filter(function (p) { return /flagship/i.test(p.Status); })[0] || suite[0];
+    var pick = Data.product(co('featured_product_slug'));
+    var flagship = (pick && suite.indexOf(pick) > -1 ? pick : null) || suite.filter(function (p) { return /flagship/i.test(p.Status); })[0] || suite[0];
     var rest = suite.filter(function (p) { return p !== flagship; });
 
     var h = '<section class="hero"><img class="hero-art" src="./assets/img/hero-art.jpg" alt="" width="460" height="1000" decoding="async">' +

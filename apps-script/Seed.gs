@@ -11,6 +11,7 @@ var SEED = {
     ["hero_eyebrow", "Built from real SAP floor experience", "Small label above the headline"],
     ["hero_headline", "Enterprise-grade operational discipline. Priced for SMEs.", ""],
     ["hero_subheadline", "ProEase Labs turns the procedures big companies run inside SAP — goods receiving, stock issuance, cycle counts, maker-checker approvals and audit trails — into lean software your team can run from day one. No six-month consultants. No per-seat licensing traps.", ""],
+    ["featured_product_slug", "proease-plus", "Which Business Suite product gets the big featured card on the home page. Use the product Slug from the Products tab. Leave blank to use the product whose Status is Flagship Bundle"],
     ["hero_primary_cta", "Explore ProEase+", "Button that opens the flagship product"],
     ["hero_primary_link", "#/product/proease-plus", ""],
     ["hero_secondary_cta", "Request a Custom Build", ""],

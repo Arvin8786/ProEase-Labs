@@ -11,6 +11,9 @@ Contains **no product code**; it only renders public commercial content.
 
 Replace the placeholder contact details (`whatsapp_number`, `contact_email`, social URLs) in `Company_Profile`.
 
+## Control sheet
+`sheets/ProEase_Labs_CMS.xlsx` (built by `tools/build_workbook.py`) is the ready-made workbook: a Start Here guide plus the three CMS tabs with dropdowns. Upload it to Google Drive and open it as a Google Sheet. `Company_Profile` > `featured_product_slug` picks the home page's featured Business Suite product. The **ProEase CMS** menu has *Check my content for mistakes*.
+
 ## Editing content
 - Everything is edited in the sheet; changes appear after the cache expires (≤10 min) or on a hard refresh. Menu **ProEase CMS → Clear website cache** speeds it up.
 - Add a row in `Products` → it appears in the sidebar, home grid and gets `#/product/<slug>` automatically.
