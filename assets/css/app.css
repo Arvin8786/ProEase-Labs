@@ -576,3 +576,67 @@ select.input option{background:#061633;color:#eaf2ff}
 @media (max-width:680px){.hero{padding:30px 20px 28px}.hero-art{opacity:.3}}
 html{background:#030b1f}
 body{background-attachment:scroll}
+
+/* =====================================================================
+   Professional polish
+   ===================================================================== */
+::selection{background:rgba(34,211,238,.35);color:#fff}
+html{scrollbar-color:#1c3b73 #030b1f;scrollbar-width:thin}
+body{font-size:16.5px;line-height:1.6}
+.page{max-width:1160px}
+.kicker{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#5fe3f5;margin-bottom:6px}
+.kicker::before{content:"";width:18px;height:2px;background:var(--grad);border-radius:2px}
+.section-head h2::before{display:none}
+.section-head h2{padding-top:0;font-size:clamp(1.55rem,3.4vw,2.15rem);letter-spacing:-.025em}
+.section{margin-top:84px}
+.section-head{margin-bottom:28px}
+
+/* top bar */
+.topbar{height:60px;padding:0 18px}
+.topbar .t-brand{font-weight:800;letter-spacing:-.02em;font-size:17px}
+.top-cta{margin-left:auto;min-height:40px;padding:8px 16px;font-size:14px}
+
+/* tidier cards: less gradient noise, crisper edges */
+.pcard,.dna-item,.ben,.sec-item,.steps li,.prose-card,.bundle-item,.tier{border-radius:16px}
+.pcard h3{font-size:1.25rem;letter-spacing:-.015em}
+.stat{border-radius:16px;padding:20px}
+.stat strong{font-size:1.9rem}
+.hero-art{animation:floaty 9s ease-in-out infinite}
+@keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+
+/* FAQ accordion */
+.faq{display:grid;gap:10px;max-width:860px}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:14px;transition:border-color .15s,background .15s}
+.faq details[open]{border-color:rgba(34,211,238,.45);background:rgba(14,36,78,.8)}
+.faq summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;font-weight:600;min-height:52px;color:#f1f7ff}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:rgba(34,211,238,.12);color:var(--cyan);font-size:20px;line-height:1;transition:transform .2s}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq p{padding:0 18px 18px;color:var(--ink-2);font-size:15.5px;max-width:720px}
+
+/* footer */
+.foot{display:block;margin-top:96px;padding:48px 0 0;border-top:1px solid var(--line)}
+.foot-grid{display:grid;grid-template-columns:1.5fr 1fr 1fr 1.2fr;gap:36px}
+.fbrand p{margin-top:14px;color:var(--ink-2);font-size:14.5px;max-width:320px}
+.fbrand .socials{margin-top:16px}
+.fcol h4{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#5fe3f5;margin-bottom:14px}
+.fcol ul{display:grid;gap:10px}
+.fcol a{color:#cfe0fa;font-size:14.5px}.fcol a:hover{color:#fff;text-decoration:underline}
+.muted-li{color:var(--muted);font-size:13.5px}
+.foot-bar{margin-top:40px;padding:20px 0 28px;border-top:1px solid var(--line);color:var(--muted);font-size:13.5px}
+
+/* phone action bar */
+.mbar{display:none}
+@media (max-width:959px){
+  .mbar{position:fixed;left:0;right:0;bottom:0;z-index:45;display:grid;grid-template-columns:1fr 1.3fr;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:rgba(4,17,43,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line)}
+  .mbar .btn{min-height:46px}
+  body{padding-bottom:72px}
+  .foot-grid{grid-template-columns:1fr 1fr}.fbrand{grid-column:1/-1}
+}
+@media (max-width:680px){
+  .section{margin-top:60px}
+  .top-cta{padding:8px 12px;font-size:13px}
+  .foot-grid{grid-template-columns:1fr;gap:28px}
+}
+@media (max-width:380px){.top-cta{display:none}}
+@media (prefers-reduced-motion:reduce){.hero-art{animation:none}}

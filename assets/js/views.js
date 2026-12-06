@@ -25,6 +25,22 @@
     return '<a class="btn ' + cls + '" href="' + esc(href) + '"' + (ext ? ' target="_blank" rel="noopener"' : '') + '>' + label + '</a>';
   }
 
+  function faq() {
+    var items = U.pairs(Data.co('faq'));
+    if (!items.length) return '';
+    return '<section class="section" id="faq"><div class="section-head"><span class="kicker">FAQ</span><h2>' + esc(Data.co('faq_heading', 'Frequently asked questions')) + '</h2>' +
+      (Data.co('faq_intro') ? '<p>' + esc(Data.co('faq_intro')) + '</p>' : '') + '</div><div class="faq">' +
+      items.map(function (q) { return '<details><summary>' + esc(q.title) + '</summary><p>' + esc(q.desc) + '</p></details>'; }).join('') + '</div></section>';
+  }
+
+  function process() {
+    var steps = U.pairs(Data.co('home_process'));
+    if (!steps.length) return '';
+    return '<section class="section"><div class="section-head"><span class="kicker">Process</span><h2>' + esc(Data.co('process_heading', 'How we work with you')) + '</h2>' +
+      (Data.co('process_intro') ? '<p>' + esc(Data.co('process_intro')) + '</p>' : '') + '</div><ol class="steps n' + steps.length + '">' +
+      steps.map(function (s, i) { return '<li><span class="step-n">' + (i + 1) + '</span><h3>' + esc(s.title) + '</h3><p>' + esc(s.desc) + '</p></li>'; }).join('') + '</ol></section>';
+  }
+
   /* ------------------------------ HOME ------------------------------ */
 
   function productCard(p, featured) {
@@ -54,7 +70,7 @@
         return '<div class="cmp-line' + (i === 3 ? ' us' : '') + '"><span>' + esc(cols[i - 1]) + '</span><p>' + esc(r[i] || '') + '</p></div>';
       }).join('') + '</div>';
     }).join('');
-    return '<section class="section"><div class="section-head"><h2>' + esc(Data.co('comparison_heading')) + '</h2></div>' +
+    return '<section class="section"><div class="section-head"><span class="kicker">Compare</span><h2>' + esc(Data.co('comparison_heading')) + '</h2></div>' +
       '<div class="cmp-table-wrap"><table class="cmp-table">' + head + body + '</table></div>' +
       '<div class="cmp-cards">' + cards + '</div></section>';
   }
@@ -87,13 +103,13 @@
     }
 
     if (suite.length) {
-      h += '<section class="section" id="suite"><div class="section-head"><h2>' + esc(co('suite_heading')) + '</h2><p>' + esc(co('suite_intro')) + '</p></div>' +
+      h += '<section class="section" id="suite"><div class="section-head"><span class="kicker">Business Suite</span><h2>' + esc(co('suite_heading')) + '</h2><p>' + esc(co('suite_intro')) + '</p></div>' +
         '<div class="suite-grid">' + (flagship ? productCard(flagship, true) : '') +
         '<div class="suite-side">' + rest.map(function (p) { return productCard(p); }).join('') + '</div></div></section>';
     }
 
     if (dna.length) {
-      h += '<section class="section dna"><div class="section-head"><h2>' + esc(co('dna_heading')) + '</h2><p>' + esc(co('dna_intro')) + '</p></div>' +
+      h += '<section class="section dna"><div class="section-head"><span class="kicker">Why it works</span><h2>' + esc(co('dna_heading')) + '</h2><p>' + esc(co('dna_intro')) + '</p></div>' +
         '<div class="dna-grid">' + dna.map(function (d) {
           return '<div class="dna-item">' + icon('check') + '<div><h4>' + esc(d.title) + '</h4><p>' + esc(d.desc) + '</p></div></div>';
         }).join('') + '</div></section>';
@@ -102,9 +118,11 @@
     h += comparison();
 
     if (apps.length) {
-      h += '<section class="section" id="apps"><div class="section-head"><h2>' + esc(co('apps_heading')) + '</h2><p>' + esc(co('apps_intro')) + '</p></div>' +
+      h += '<section class="section" id="apps"><div class="section-head"><span class="kicker">Apps &amp; prototypes</span><h2>' + esc(co('apps_heading')) + '</h2><p>' + esc(co('apps_intro')) + '</p></div>' +
         '<div class="apps-grid">' + apps.map(function (p) { return productCard(p); }).join('') + '</div></section>';
     }
+
+    h += process() + faq();
 
     h += '<section class="section cta-band"><div><h2>' + esc(co('custom_heading')) + '</h2><p>' + esc(co('custom_summary')) + '</p>' +
       (services.length ? '<ul class="chips">' + services.map(function (s) { return '<li>' + esc(s.title) + '</li>'; }).join('') + '</ul>' : '') +
@@ -121,7 +139,7 @@
     if (!tiers.length) return '';
     var featIdx = -1;
     tiers.forEach(function (t, i) { if (/popular|best|recommended/i.test(t.badge) && featIdx < 0) featIdx = i; });
-    return '<section class="section" id="pricing"><div class="section-head"><h2>' +
+    return '<section class="section" id="pricing"><div class="section-head"><span class="kicker">Pricing</span><h2>' +
       (/subscription|one-time/i.test(p.Monetization_Model) ? 'Plans & pricing' : 'Pricing & licensing') + '</h2>' +
       (p.Pricing_Note ? '<p>' + esc(p.Pricing_Note) + '</p>' : '') + '</div>' +
       '<div class="tiers n' + tiers.length + '">' + tiers.map(function (t, i) {
@@ -185,7 +203,7 @@
     h += bundleBreakdown(p);
 
     if (security.length) {
-      h += '<section class="section"><div class="section-head"><h2>Database &amp; security</h2>' +
+      h += '<section class="section"><div class="section-head"><span class="kicker">Security</span><h2>Database &amp; security</h2>' +
         '<p>Your data sits in its own database, and access is gated twice — by where staff are, and by what device they use.</p></div>' +
         '<div class="sec-grid">' + security.map(function (s) {
           return '<div class="sec-item"><span class="sec-ic">' + icon(iconForTitle(s.title)) + '</span><div><h3>' + esc(s.title) + '</h3><p>' + esc(s.desc) + '</p></div></div>';
@@ -193,20 +211,21 @@
     }
 
     if (steps.length) {
-      h += '<section class="section"><div class="section-head"><h2>How it works</h2></div><ol class="steps n' + steps.length + '">' +
+      h += '<section class="section"><div class="section-head"><span class="kicker">Process</span><h2>How it works</h2></div><ol class="steps n' + steps.length + '">' +
         steps.map(function (s, i) {
           return '<li><span class="step-n">' + (i + 1) + '</span><h3>' + esc(s.title) + '</h3><p>' + esc(s.desc) + '</p></li>';
         }).join('') + '</ol></section>';
     }
 
     if (benefits.length) {
-      h += '<section class="section"><div class="section-head"><h2>Key benefits</h2></div><div class="ben-grid">' +
+      h += '<section class="section"><div class="section-head"><span class="kicker">Benefits</span><h2>Key benefits</h2></div><div class="ben-grid">' +
         benefits.map(function (b) {
           return '<div class="ben">' + icon('check') + '<h3>' + esc(b.title) + '</h3><p>' + esc(b.desc) + '</p></div>';
         }).join('') + '</div></section>';
     }
 
     if (!soon) h += pricing(p, tiers);
+    if (/suite/i.test(p.Category)) h += faq();
 
     h += Form.html({
       mode: 'product', product: p.Product_Name, category: inquiryDefault, waText: waText,
