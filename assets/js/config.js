@@ -5,6 +5,6 @@
 window.PROEASE_CONFIG = {
   // Paste the Google Apps Script Web App URL here (ends with /exec).
   // This is the only source for public site content, pricing, and product links.
-  API_URL: 'https://script.google.com/macros/s/AKfycbwqXpSTNLD-FF2vndsTRypAXdrgCXQH6AQ3iAZOkBz6KjQDaU2P-QzeuT8_wxY69OMJAg/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbxIz91XftVLqP2ambpEmc-A4RnaAMtQfoski65Q9Xq69UXUJG_AVayomN50SNCt-clzxw/exec',
   FETCH_TIMEOUT_MS: 12000
 };
