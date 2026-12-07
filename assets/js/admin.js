@@ -548,20 +548,18 @@
     return /^\d{8,15}$/.test(digits) ? digits : '';
   }
   function shareWhatsApp() {
+    var customerName = document.getElementById('customer-name').value.trim();
     var phone = normalizeWhatsAppNumber(document.getElementById('customer-phone').value);
     if (!phone) { showMessage('Enter a valid customer WhatsApp number with country code. Malaysian numbers starting with 0 are converted automatically.', 'error'); document.getElementById('customer-phone').focus(); return; }
     var waTab = window.open('about:blank', '_blank');
+    if (!waTab) { showMessage('Allow pop-ups for this admin site, then try sharing again.', 'error'); return; }
     saveDraft().then(getPdf).then(function (pdfResult) {
       var file = fileFromPdf(pdfResult);
-      var text = 'Quotation ' + state.quoteId + ' from ProEase Labs. Total: ' + document.getElementById('grand-total').textContent;
-      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-        if (waTab) waTab.close();
-        return navigator.share({ files: [file], title: 'Quotation ' + state.quoteId, text: text });
-      }
+      var text = 'Hi' + (customerName ? ' ' + customerName : '') + ', please find quotation ' + state.quoteId + ' from ProEase Labs. Total: ' + document.getElementById('grand-total').textContent + '. I will attach the quotation PDF here.';
       downloadFile(file);
-      if (waTab) waTab.location = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(text);
-      showMessage('PDF downloaded and WhatsApp opened. Attach the downloaded quotation before sending.', 'success');
-    }).catch(function (err) { if (waTab) waTab.close(); if (err.name !== 'AbortError') showMessage(err.message, 'error'); });
+      waTab.location = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(text);
+      showMessage('WhatsApp opened to ' + phone + '. Attach the downloaded quotation PDF in that chat before sending.', 'success');
+    }).catch(function (err) { if (waTab && !waTab.closed) waTab.close(); showMessage(err.message, 'error'); });
   }
 
   loginForm.addEventListener('submit', function (ev) {
