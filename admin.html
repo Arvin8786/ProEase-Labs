@@ -148,7 +148,7 @@
               <label>WhatsApp / phone<input id="customer-phone" type="tel" maxlength="50"></label>
             </div>
             <div class="line-head"><div><h3>Charges</h3><p>Set each service, quantity and unit charge.</p></div><button class="button small ghost" id="add-line" type="button">+ Add line</button></div>
-            <div id="catalog-row" class="catalog-row" hidden><label for="catalog-select">Add from Products sheet</label><div><select id="catalog-select"><option value="">Choose a product or plan</option></select><button class="button small ghost" id="add-catalog" type="button">Add selected</button></div></div>
+            <div id="catalog-row" class="catalog-row" hidden><label for="catalog-select">Add a product, plan or priced feature</label><div><select id="catalog-select"><option value="">Choose an item</option></select><button class="button small ghost" id="add-catalog" type="button">Add selected</button></div></div>
             <div class="line-table-wrap"><table class="line-table"><thead><tr><th>Description</th><th>Qty</th><th>Unit charge (RM)</th><th>Line total</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="quote-lines"></tbody></table></div>
             <div class="discount-grid">
               <label>Discount type<select id="discount-type"><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></label>
@@ -159,7 +159,7 @@
             <label class="notes-label">Notes for customer<textarea id="quote-notes" rows="3" maxlength="3000" placeholder="Scope, delivery notes or payment terms"></textarea></label>
             <div class="totals" aria-live="polite"><div><span>Subtotal</span><strong id="subtotal">RM 0.00</strong></div><div><span>Discount</span><strong id="discount-total">− RM 0.00</strong></div><div class="total"><span>Total</span><strong id="grand-total">RM 0.00</strong></div></div>
             <div class="quote-actions"><button class="button primary" id="save-quote" type="button">Save changes</button><button class="button ghost" id="view-quote" type="button" disabled>View quotation</button><button class="button ghost" id="download-pdf" type="button" disabled>Download quotation</button><button class="button ghost" id="download-invoice" type="button" disabled>Download invoice</button><button class="button ghost" id="create-receipt" type="button" disabled>Create receipt</button><button class="button ghost" id="send-email" type="button" disabled>Email quotation</button><button class="button whatsapp" id="share-whatsapp" type="button" disabled>Share quotation</button></div>
-            <p class="fine-print">Discounts above zero need a reason. WhatsApp sharing opens the device share sheet when supported; otherwise the PDF downloads for you to attach in WhatsApp.</p>
+            <p class="fine-print">Discounts above zero need a reason. Choose a product, plan or active website feature to add its saved price as an editable charge.</p>
           </form>
           <div class="saved-quotes"><div class="saved-quotes-head"><h3>Recent quotations</h3><input id="quote-search" type="search" aria-label="Search quotations" placeholder="Search quotations"></div><div id="quote-list" class="quote-list"><div class="empty">No quotations loaded.</div></div></div>
         </section>

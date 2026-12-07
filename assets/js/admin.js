@@ -371,17 +371,27 @@
   }
   function renderCatalog() {
     var select = document.getElementById('catalog-select');
-    select.innerHTML = '<option value="">Choose a product or plan</option>';
+    select.innerHTML = '<option value="">Choose an item</option>';
+    var productGroup = document.createElement('optgroup'); productGroup.label = 'Products and plans';
     state.products.forEach(function (p, index) {
       var tiers = tierList(p);
       if (!tiers.length) {
-        var opt = document.createElement('option'); opt.value = index + ':0'; opt.textContent = p.Product_Name + ' · no listed plan'; select.appendChild(opt);
+        var opt = document.createElement('option'); opt.value = 'product:' + index + ':0'; opt.textContent = p.Product_Name + ' · no listed plan'; productGroup.appendChild(opt);
       } else tiers.forEach(function (tier) {
-        var opt = document.createElement('option'); opt.value = index + ':' + tier.index;
-        opt.textContent = p.Product_Name + ' · ' + tier.name + (tier.price ? ' · ' + tier.price : ''); select.appendChild(opt);
+        var opt = document.createElement('option'); opt.value = 'product:' + index + ':' + tier.index;
+        opt.textContent = p.Product_Name + ' · ' + tier.name + (tier.price ? ' · ' + tier.price : ''); productGroup.appendChild(opt);
       });
     });
-    document.getElementById('catalog-row').hidden = !state.products.length;
+    if (productGroup.children.length) select.appendChild(productGroup);
+    var featureGroup = document.createElement('optgroup'); featureGroup.label = 'Active website features';
+    state.features.forEach(function (feature, index) {
+      if (String(feature.Active).toUpperCase() === 'FALSE') return;
+      var opt = document.createElement('option'); opt.value = 'feature:' + index;
+      opt.textContent = (feature.Feature_Name || 'Unnamed feature') + ' · ' + (String(feature.Default_Price || '').trim() ? fmt(parsePrice(feature.Default_Price)) : 'Price not set');
+      featureGroup.appendChild(opt);
+    });
+    if (featureGroup.children.length) select.appendChild(featureGroup);
+    document.getElementById('catalog-row').hidden = !productGroup.children.length && !featureGroup.children.length;
   }
   function addLine(description, quantity, unitPrice) {
     state.lines.push({ description: description || '', quantity: quantity || 1, unitPrice: unitPrice == null ? 0 : unitPrice });
@@ -688,7 +698,12 @@
   document.getElementById('add-line').addEventListener('click', function () { addLine('', 1, 0); });
   document.getElementById('add-catalog').addEventListener('click', function () {
     var parts = document.getElementById('catalog-select').value.split(':');
-    var p = state.products[Number(parts[0])], tierIndex = Number(parts[1]);
+    if (parts[0] === 'feature') {
+      var feature = state.features[Number(parts[1])];
+      if (feature) addLine(feature.Feature_Name || 'Website feature', 1, parsePrice(feature.Default_Price));
+      return;
+    }
+    var p = parts[0] === 'product' ? state.products[Number(parts[1])] : null, tierIndex = Number(parts[2]);
     if (!p) return;
     var tier = tierIndex ? { name: p['Tier' + tierIndex + '_Name'], price: p['Tier' + tierIndex + '_Price'] } : null;
     addLine(p.Product_Name + (tier && tier.name ? ' — ' + tier.name : ''), 1, tier ? parsePrice(tier.price) : 0);
