@@ -1,22 +1,25 @@
 /*
- * CMS data layer: cache-first with background refresh.
- *   1. Render instantly from localStorage (or the bundled fallback.json on first visit).
- *   2. If the cache is older than CACHE_MAX_AGE_MS, fetch the Apps Script JSON in the background.
- *   3. If the content changed, tell the app to re-render.
+ * CMS data layer: the Google Sheet is the only source for public content.
+ * If the sheet endpoint is missing or unavailable, render an error state instead of sample data.
  */
 (function () {
   var C = window.PROEASE_CONFIG;
 
-  function readCache() {
-    try {
-      var raw = localStorage.getItem(C.CACHE_KEY);
-      if (!raw) return null;
-      var o = JSON.parse(raw);
-      return (o && o.data && o.data.company) ? o : null;
-    } catch (e) { return null; }
-  }
-  function writeCache(data) {
-    try { localStorage.setItem(C.CACHE_KEY, JSON.stringify({ t: Date.now(), data: data })); } catch (e) {}
+  // Keep prohibited competitor names out of every public text field, even if
+  // they are accidentally added to the sheet. The sheet remains the source.
+  function publicCopy(value) {
+    if (typeof value === 'string') {
+      return value
+        .replace(/\bS[A]P\b/gi, 'enterprise platforms')
+        .replace(/\bOr[a]cle\b/gi, 'enterprise platforms');
+    }
+    if (Array.isArray(value)) return value.map(publicCopy);
+    if (value && typeof value === 'object') {
+      var out = {};
+      Object.keys(value).forEach(function (key) { out[key] = publicCopy(value[key]); });
+      return out;
+    }
+    return value;
   }
 
   function fetchJson(url, timeoutMs) {
@@ -43,33 +46,22 @@
 
     apply: function (d, source) {
       Data.state = {
-        company: d.company || {},
-        products: d.products || [],
-        inquiryCategories: d.inquiryCategories || [],
+        company: publicCopy(d.company || {}),
+        products: publicCopy(d.products || []),
+        inquiryCategories: publicCopy(d.inquiryCategories || []),
         source: source
       };
       Data._sig = JSON.stringify([d.company, d.products]);
     },
 
-    /** Resolves as soon as ANY usable content exists (cache or fallback). */
+    /** Loads current content from the sheet-backed Apps Script endpoint. */
     load: function (onUpdate) {
-      var cached = readCache();
-      var ready;
-
-      if (cached) {
-        Data.apply(cached.data, 'cache');
-        ready = Promise.resolve();
-      } else {
-        ready = fetchJson(C.FALLBACK_URL, 6000).then(function (d) {
-          Data.apply(d, 'fallback');
-        });
-      }
-
-      ready.then(function () {
-        var stale = !cached || (Date.now() - cached.t > C.CACHE_MAX_AGE_MS);
-        if (C.API_URL && stale) Data.refresh(onUpdate);
+      if (!C.API_URL) return Promise.reject(new Error('The Google Sheet connection is not configured.'));
+      return fetchJson(apiUrl(true)).then(function (d) {
+        if (!valid(d)) throw new Error('The Google Sheet returned an invalid content response.');
+        Data.apply(d, 'sheet');
+        return true;
       });
-      return ready;
     },
 
     refresh: function (onUpdate, bust) {
@@ -77,7 +69,6 @@
       return fetchJson(apiUrl(bust)).then(function (d) {
         if (!valid(d)) throw new Error('Bad CMS payload');
         var sig = JSON.stringify([d.company, d.products]);
-        writeCache(d);
         if (sig !== Data._sig) {
           Data.apply(d, 'sheet');
           if (onUpdate) onUpdate();
@@ -85,7 +76,7 @@
         }
         return false;
       }).catch(function (e) {
-        if (window.console) console.warn('[ProEase] CMS refresh failed, using cached content:', e && e.message);
+        if (window.console) console.warn('[ProEase] Google Sheet refresh failed:', e && e.message);
         return false;
       });
     },
@@ -119,9 +110,7 @@
       return out;
     },
     categories: function () {
-      var c = Data.state.inquiryCategories;
-      return (c && c.length) ? c : ['Custom Software Build', 'ProEase+ Bundle & DB Setup', 'License Purchase & DB Setup',
-        'Subscription Inquiry', 'One-Time License Purchase', 'Prototype Walkthrough', 'Demo Request'];
+      return Data.state.inquiryCategories || [];
     },
     whatsapp: function (text) {
       return U.waLink(Data.co('whatsapp_number'), text || Data.co('whatsapp_default_message'));

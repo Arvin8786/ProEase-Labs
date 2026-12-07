@@ -51,7 +51,7 @@
       '<nav class="side-nav" aria-label="Main">' +
       navLink('#/', 'Studio Home', 'home', { active: r.name === 'home' }) +
       (suite.length ? '<div class="nav-group">Business Suite</div>' + suite.map(link).join('') : '') +
-      (apps.length ? '<div class="nav-group">Apps &amp; Prototypes</div>' + apps.map(link).join('') : '') +
+      (apps.length ? '<div class="nav-group">' + esc(co('apps_heading', 'Apps & Website Samples')) + '</div>' + apps.map(link).join('') : '') +
       '<div class="nav-group">Services</div>' +
       navLink('#/custom-build', 'Custom Software Build', 'wrench', { active: r.name === 'custom' }) +
       '</nav>' +
@@ -88,7 +88,7 @@
       '<span class="brand-txt"><strong>' + brandName(co('brand_name', 'ProEase Labs')) + '</strong></span></a>' +
       '<p>' + esc(co('footer_text')) + '</p>' + (socials ? '<div class="socials">' + socials + '</div>' : '') + '</div>' +
       col('Business Suite', Data.suite().map(li).join('')) +
-      col('Apps &amp; Prototypes', Data.apps().map(li).join('')) +
+      col(esc(Data.co('apps_heading', 'Apps & Website Samples')), Data.apps().map(li).join('')) +
       col('Company', '<li><a href="#/custom-build">Custom Software Build</a></li><li><a href="#/">Studio Home</a></li>' + contact) +
       '</div><div class="foot-bar"><span>' + esc(legal) + '</span></div></footer>';
   }

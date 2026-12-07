@@ -36,6 +36,11 @@
       var cat = ctx.category || (custom ? 'Custom Software Build' : cats[0]);
       var budgets = U.list(Data.co('custom_budget_options'));
       var times = U.list(Data.co('custom_timeline_options'));
+      var websiteCategory = Data.co('website_inquiry_category', 'Website & E-commerce Build');
+      var websiteFeatures = U.list(Data.co('website_feature_options'));
+      var websiteOptions = websiteFeatures.map(function (feature, i) {
+        return '<label class="feature-option"><input type="checkbox" name="f-feature" value="' + U.esc(feature) + '" id="f-feature-' + i + '"><span>' + U.esc(feature) + '</span></label>';
+      }).join('');
       var wa = Data.whatsapp(ctx.waText || '');
 
       return '<section class="section" id="enquire" data-form-root>' +
@@ -52,6 +57,8 @@
         (custom ? field('f-budget', 'Budget range', { type: 'select', options: opts(budgets, '', 'Select…') }) +
           field('f-timeline', 'Timeline', { type: 'select', options: opts(times, '', 'Select…') }) :
           field('f-plan', 'Selected plan', { attrs: ' placeholder="Pick a plan above or type one"' })) +
+        (custom && websiteFeatures.length ? '<fieldset class="website-features" id="website-features" hidden><legend>Website features you may need</legend><p>Select any features you have in mind. You can change this list in the Google Sheet.</p><div class="feature-options">' + websiteOptions + '</div>' +
+          field('f-feature-other', 'Other feature', { full: true, attrs: ' placeholder="Add another feature" maxlength="160"' }) + '</fieldset>' : '') +
         field('f-message', custom ? 'What do you need built?' : 'Tell us about your business', {
           type: 'textarea', full: true, rows: 5,
           attrs: ' placeholder="' + (custom ? 'Describe the process or tool, who uses it, and what it replaces.' : 'Team size, number of sites, what you use today.') + '"'
@@ -71,8 +78,19 @@
       var form = U.$('#lead-form');
       if (!form) return;
       var wa = U.$('#wa-btn');
+      var featurePanel = U.$('#website-features', form);
+      var websiteCategory = Data.co('website_inquiry_category', 'Website & E-commerce Build');
 
       function val(id) { return (U.$('#' + id, form) || { value: '' }).value.trim(); }
+      function selectedFeatures() {
+        var selected = Array.prototype.slice.call(form.querySelectorAll('input[name="f-feature"]:checked')).map(function (el) { return el.value; });
+        var other = val('f-feature-other');
+        if (other) selected.push(other);
+        return selected.join(' | ').slice(0, 2000);
+      }
+      function syncWebsiteFeatures() {
+        if (featurePanel) featurePanel.hidden = val('f-category') !== websiteCategory;
+      }
 
       function waText() {
         var parts = ['Hi ProEase Labs,'];
@@ -88,7 +106,8 @@
       }
       function syncWa() { if (wa) wa.href = Data.whatsapp(waText()) || wa.href; }
       form.addEventListener('input', syncWa);
-      form.addEventListener('change', syncWa);
+      form.addEventListener('change', function () { syncWa(); syncWebsiteFeatures(); });
+      syncWebsiteFeatures();
       syncWa();
 
       function setErr(id, msg) {
@@ -129,7 +148,7 @@
         var payload = {
           name: val('f-name'), company: val('f-company'), email: val('f-email'), phone: val('f-phone'),
           category: val('f-category'), product: val('f-product') || 'Custom Project', plan: val('f-plan'),
-          budget: val('f-budget'), timeline: val('f-timeline'), message: val('f-message'),
+          budget: val('f-budget'), timeline: val('f-timeline'), requestedFeatures: selectedFeatures(), message: val('f-message'),
           website: val('f-website'),
           page: location.href.split('#')[0] + (location.hash || ''),
           referrer: document.referrer || '', utm: U.utm(), userAgent: navigator.userAgent

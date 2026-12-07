@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071a35">
+  <title>Admin Console — ProEase Labs</title>
+  <link rel="icon" type="image/png" href="./assets/img/favicon.png">
+  <link rel="stylesheet" href="./assets/css/admin.css">
+</head>
+<body>
+  <main class="shell">
+    <section class="login-wrap" id="login-wrap" aria-labelledby="login-title">
+      <a class="admin-brand" href="./"><img src="./assets/img/logo-mark.png" alt=""><span>ProEase <b>Labs</b></span></a>
+      <div class="login-card">
+        <p class="eyebrow">INTERNAL WORKSPACE</p>
+        <h1 id="login-title">Admin console</h1>
+        <p class="muted">One workspace for your businesses, projects, team and customer activity.</p>
+        <div id="owner-login-panel">
+          <form id="login-form">
+            <label for="admin-password">Owner password</label>
+            <input id="admin-password" type="password" autocomplete="current-password" required minlength="12">
+            <button class="button primary full" type="submit">Owner sign in</button>
+          </form>
+          <button class="text-button" id="show-worker-login" type="button">Team member sign in</button>
+          <p class="notice" id="login-note" role="status">Your password is checked by the sheet script and is not stored in this browser.</p>
+        </div>
+        <div id="worker-login-panel" hidden>
+          <form id="worker-login-form">
+            <label for="worker-email">Assigned email<input id="worker-email" type="email" autocomplete="username" required maxlength="160"></label>
+            <label for="worker-code">Temporary login code<input id="worker-code" type="password" autocomplete="current-password" required minlength="8"></label>
+            <button class="button primary full" type="submit">Team member sign in</button>
+          </form>
+          <button class="text-button" id="show-owner-login" type="button">Back to owner sign in</button>
+          <p class="notice" id="worker-login-note" role="status">Use the email and temporary code assigned by the workspace owner.</p>
+        </div>
+      </div>
+      <p class="login-foot">For authorised ProEase Labs staff</p>
+    </section>
+
+    <section id="admin-workspace" hidden>
+      <header class="topbar">
+        <a class="admin-brand" href="./"><img src="./assets/img/logo-mark.png" alt=""><span>ProEase <b>Labs</b></span></a>
+        <div class="top-actions"><span class="secure-label"><i></i><span id="signed-in-label">Private workspace</span></span><button class="button ghost" id="change-password-button" type="button" hidden>Change password</button><button class="button ghost" id="logout" type="button">Sign out</button></div>
+      </header>
+      <div class="page-head">
+        <div><p class="eyebrow">CENTRAL WORKSPACE</p><h1>Businesses &amp; projects</h1><p class="muted">Manage sub-businesses, project pages and administrator links, alongside requests and quotations.</p></div>
+        <button class="button ghost" id="refresh" type="button">Refresh data</button>
+      </div>
+      <div class="banner" id="app-message" role="status" hidden></div>
+      <section class="panel password-panel" id="change-password-panel" hidden aria-labelledby="change-password-title">
+        <h2 id="change-password-title">Set your private password</h2>
+        <p class="muted">Your temporary code has been accepted. Choose a new password of at least 12 characters before continuing.</p>
+        <form id="change-password-form" class="password-form">
+          <label>New password<input id="new-worker-password" type="password" autocomplete="new-password" required minlength="12"></label>
+          <label>Confirm new password<input id="confirm-worker-password" type="password" autocomplete="new-password" required minlength="12"></label>
+          <button class="button primary" type="submit">Save my password</button>
+        </form>
+      </section>
+      <div id="workspace-content">
+      <section class="metrics" aria-label="Workspace summary">
+        <article class="metric"><span>Businesses &amp; projects</span><strong id="metric-projects">—</strong></article>
+        <article class="metric"><span>Open requests</span><strong id="metric-open">—</strong></article>
+        <article class="metric"><span>Quotations</span><strong id="metric-quotes">—</strong></article>
+        <article class="metric"><span>Visible products</span><strong id="metric-products">—</strong></article>
+      </section>
+      <section class="panel projects-panel" aria-labelledby="projects-title">
+        <div class="panel-head"><div><h2 id="projects-title">Business &amp; project directory</h2><p>One place for each business page, preview and administrator sign-in link.</p></div><button class="button primary small" id="new-project" type="button">+ Add project</button></div>
+        <p class="project-help">Admin links are private to this signed-in console. This directory stores links and project details; never store passwords here. Linked public catalogue items continue to use the Products sheet.</p>
+        <div class="project-grid" id="project-list"><div class="empty">Project directory will load after sign-in.</div></div>
+        <form id="project-form" class="project-form" hidden>
+          <input id="project-id" type="hidden">
+          <div class="project-form-head"><h3 id="project-form-title">Add a business or project</h3><button class="button ghost small" id="cancel-project" type="button">Cancel</button></div>
+          <div class="project-fields">
+            <label>Business or project name<input id="project-name" maxlength="140" required></label>
+            <label>Type<select id="project-type"><option>Business</option><option>Website</option><option>Product</option><option>Prototype</option><option>Service</option><option>Other</option></select></label>
+            <label>Status<select id="project-status"><option>Live</option><option>Prototype</option><option>In progress</option><option>Paused</option><option>Archived</option></select></label>
+            <label>Linked product slug (optional)<input id="project-product-slug" maxlength="100" placeholder="bijaktutor"></label>
+            <label>Public website link<input id="project-public-url" type="url" inputmode="url" placeholder="https://..."></label>
+            <label>Preview / prototype link<input id="project-preview-url" type="url" inputmode="url" placeholder="https://..."></label>
+            <label>Administrator login link<input id="project-admin-url" type="url" inputmode="url" placeholder="https://..."></label>
+            <label>Display order<input id="project-sort" type="number" min="0" step="1" value="100"></label>
+            <label class="project-listing"><input id="project-public-listing" type="checkbox"> Show linked product on ProEase Labs catalogue</label>
+            <label class="project-notes">Notes<textarea id="project-notes" rows="2" maxlength="1000"></textarea></label>
+          </div>
+          <div class="project-actions"><button class="button primary" type="submit">Save project</button></div>
+        </form>
+      </section>
+      <section class="panel users-panel" id="users-panel" data-owner-only hidden aria-labelledby="users-title">
+        <div class="panel-head"><div><h2 id="users-title">Team access</h2><p>Add workers, assign a temporary code, or reset and disable access.</p></div><button class="button primary small" id="new-user" type="button">+ Add worker</button></div>
+        <p class="project-help">Workers can view requests and project listings. They cannot edit projects, quotations or team access. A reset code forces a new password on next sign-in.</p>
+        <div class="user-list" id="user-list"><div class="empty">No team members yet.</div></div>
+        <form id="user-form" class="project-form" hidden>
+          <input id="user-id" type="hidden">
+          <div class="project-form-head"><h3 id="user-form-title">Add a worker</h3><button class="button ghost small" id="cancel-user" type="button">Cancel</button></div>
+          <div class="project-fields">
+            <label>Worker name<input id="user-name" maxlength="120" required></label>
+            <label>Assigned email<input id="user-email" type="email" maxlength="160" required></label>
+            <label>Temporary code<input id="user-code" type="password" minlength="8" autocomplete="new-password" placeholder="8 or more characters"></label>
+            <label>Access<select id="user-status"><option>Active</option><option>Disabled</option></select></label>
+          </div>
+          <p class="user-code-help">Required for a new worker. Enter a new code here to reset an existing worker’s password.</p>
+          <div class="project-actions"><button class="button primary" type="submit">Save worker</button></div>
+        </form>
+      </section>
+      <div class="workspace-grid">
+        <section class="panel request-panel" aria-labelledby="requests-title">
+          <div class="panel-head"><div><h2 id="requests-title">Requests</h2><p>Newest enquiries from the website</p></div><label class="search-label"><span class="sr-only">Search requests</span><input id="request-search" type="search" placeholder="Search requests"></label></div>
+          <div class="request-list" id="request-list"><div class="empty">Sign in and refresh to load requests.</div></div>
+        </section>
+        <section class="panel quote-panel" id="quote-panel" data-owner-only aria-labelledby="quote-title">
+          <div class="panel-head"><div><h2 id="quote-title">Quotation builder</h2><p id="quote-context">Choose a request to start a quotation.</p></div><span class="quote-id" id="quote-id"></span></div>
+          <form id="quote-form">
+            <input type="hidden" id="request-reference">
+            <div class="customer-grid">
+              <label>Customer name<input id="customer-name" maxlength="120" required></label>
+              <label>Company<input id="customer-company" maxlength="160"></label>
+              <label>Email<input id="customer-email" type="email" maxlength="160"></label>
+              <label>WhatsApp / phone<input id="customer-phone" type="tel" maxlength="50"></label>
+            </div>
+            <div class="line-head"><div><h3>Charges</h3><p>Set each service, quantity and unit charge.</p></div><button class="button small ghost" id="add-line" type="button">+ Add line</button></div>
+            <div id="catalog-row" class="catalog-row" hidden><label for="catalog-select">Add from Products sheet</label><div><select id="catalog-select"><option value="">Choose a product or plan</option></select><button class="button small ghost" id="add-catalog" type="button">Add selected</button></div></div>
+            <div class="line-table-wrap"><table class="line-table"><thead><tr><th>Description</th><th>Qty</th><th>Unit charge (RM)</th><th>Line total</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="quote-lines"></tbody></table></div>
+            <div class="discount-grid">
+              <label>Discount type<select id="discount-type"><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></label>
+              <label>Discount value<input id="discount-value" type="number" min="0" step="0.01" value="0"></label>
+              <label>Reason for discount<input id="discount-reason" maxlength="300" placeholder="Required when discount is applied"></label>
+              <label>Valid for (days)<input id="validity-days" type="number" min="1" max="365" value="14"></label>
+            </div>
+            <label class="notes-label">Notes for customer<textarea id="quote-notes" rows="3" maxlength="3000" placeholder="Scope, delivery notes or payment terms"></textarea></label>
+            <div class="totals" aria-live="polite"><div><span>Subtotal</span><strong id="subtotal">RM 0.00</strong></div><div><span>Discount</span><strong id="discount-total">− RM 0.00</strong></div><div class="total"><span>Total</span><strong id="grand-total">RM 0.00</strong></div></div>
+            <div class="quote-actions"><button class="button primary" id="save-quote" type="button">Save draft</button><button class="button ghost" id="download-pdf" type="button" disabled>Download PDF</button><button class="button ghost" id="send-email" type="button" disabled>Email PDF</button><button class="button whatsapp" id="share-whatsapp" type="button" disabled>Share to WhatsApp</button></div>
+            <p class="fine-print">Discounts above zero need a reason. WhatsApp sharing opens the device share sheet when supported; otherwise the PDF downloads for you to attach in WhatsApp.</p>
+          </form>
+          <div class="saved-quotes"><h3>Recent quotations</h3><div id="quote-list" class="quote-list"><div class="empty">No quotations loaded.</div></div></div>
+        </section>
+      </div>
+      <footer class="console-foot">Quotation amounts are prepared from the sheet catalogue and your per-customer line edits. Review every quotation before sending.</footer>
+      </div>
+    </section>
+  </main>
+  <script src="./assets/js/config.js"></script>
+  <script src="./assets/js/admin.js"></script>
+</body>
+</html>

@@ -45,12 +45,13 @@
 
   function productCard(p, featured) {
     var pill = (p.Sidebar_Pill && p.Sidebar_Pill !== p.Status) ? '<span class="pill">' + esc(p.Sidebar_Pill) + '</span>' : '';
+    var portfolioSample = /portfolio sample|website sample/i.test([p.Status, p.Sidebar_Pill, p.Category].join(' '));
     return '<a class="pcard' + (featured ? ' featured' : '') + '" href="#/product/' + esc(p.Slug) + '" style="--accent:' + esc(p.Accent_Color || '#0891b2') + '">' +
-      '<div class="pcard-top">' + productIcon(p) + '<div class="pcard-badges">' + statusBadge(p.Status) + pill + '</div></div>' +
+      '<div class="pcard-top">' + productIcon(p) + '<div class="pcard-badges">' + (portfolioSample ? '<span class="badge b-neutral">Website Sample</span>' : statusBadge(p.Status)) + (portfolioSample ? '' : pill) + '</div></div>' +
       '<h3>' + esc(p.Product_Name) + '</h3>' +
       '<p class="pcard-tag">' + esc(p.Tagline) + '</p>' +
       '<p class="pcard-desc">' + esc(p.Short_Description) + '</p>' +
-      '<span class="pcard-link">' + (featured ? 'See the full suite' : 'View details') + icon('arrow') + '</span></a>';
+      '<span class="pcard-link">' + (featured ? 'See the full suite' : (portfolioSample ? 'View sample website' : 'View details')) + icon('arrow') + '</span></a>';
   }
 
   function comparison() {
@@ -180,19 +181,22 @@
     var security = U.pairs(p.Database_Security);
     var steps = U.pairs(p.How_It_Works);
     var benefits = U.pairs(p.Key_Benefits);
+    var portfolioSample = /portfolio sample|website sample/i.test([p.Status, p.Sidebar_Pill, p.Category].join(' '));
+    var previewUrl = U.safeUrl(p.Preview_URL);
     var inquiryDefault = p.Default_Inquiry_Type || Data.categories()[0];
     var waText = 'Hi ProEase Labs, I\'d like to know more about ' + p.Product_Name + '.';
 
     var h = '<section class="phero" style="--accent:' + esc(p.Accent_Color || '#0891b2') + '">' +
       '<nav class="crumbs" aria-label="Breadcrumb"><a href="#/">ProEase Labs</a><span>/</span><span>' + esc(p.Category) + '</span></nav>' +
       '<div class="phero-row">' + productIcon(p, true) + '<div>' +
-      '<div class="badges">' + statusBadge(p.Status) + (p.Monetization_Model ? '<span class="badge b-neutral">' + esc(p.Monetization_Model) + '</span>' : '') + '</div>' +
+      '<div class="badges">' + (portfolioSample ? '<span class="badge b-neutral">Website Sample</span>' : statusBadge(p.Status)) + (!portfolioSample && p.Monetization_Model ? '<span class="badge b-neutral">' + esc(p.Monetization_Model) + '</span>' : '') + '</div>' +
       '<h1>' + esc(p.Product_Name) + '</h1><p class="lead">' + esc(p.Tagline) + '</p></div></div>' +
       (p.Value_Highlight ? '<div class="value-banner">' + icon('sparkles') + '<span>' + esc(p.Value_Highlight) + '</span></div>' : '') +
       '<div class="hero-cta">' +
-      (tiers.length && !soon ? '<button type="button" class="btn btn-primary btn-lg" data-scroll="pricing">View Pricing' + icon('arrow') + '</button>' : '') +
-      '<button type="button" class="btn ' + (tiers.length && !soon ? 'btn-ghost' : 'btn-primary') + ' btn-lg" data-scroll="enquire">' + esc(soon ? 'Notify Me' : (p.Primary_CTA_Label || 'Enquire')) + '</button>' +
-      (Data.whatsapp(waText) ? '<a class="btn btn-wa btn-lg" href="' + esc(Data.whatsapp(waText)) + '" target="_blank" rel="noopener">' + icon('whatsapp') + 'WhatsApp</a>' : '') +
+      (!portfolioSample && tiers.length && !soon ? '<button type="button" class="btn btn-primary btn-lg" data-scroll="pricing">View Pricing' + icon('arrow') + '</button>' : '') +
+      (!portfolioSample ? '<button type="button" class="btn ' + (tiers.length && !soon ? 'btn-ghost' : 'btn-primary') + ' btn-lg" data-scroll="enquire">' + esc(soon ? 'Notify Me' : (p.Primary_CTA_Label || 'Enquire')) + '</button>' : '') +
+      (previewUrl ? '<a class="btn btn-outline btn-lg" href="' + esc(previewUrl) + '" target="_blank" rel="noopener">' + (portfolioSample ? 'View Sample Website' : 'View Prototype') + icon('external') + '</a>' : '') +
+      (!portfolioSample && Data.whatsapp(waText) ? '<a class="btn btn-wa btn-lg" href="' + esc(Data.whatsapp(waText)) + '" target="_blank" rel="noopener">' + icon('whatsapp') + 'WhatsApp</a>' : '') +
       '</div></section>';
 
     var about = '';
@@ -225,10 +229,10 @@
         }).join('') + '</div></section>';
     }
 
-    if (!soon) h += pricing(p, tiers);
+    if (!portfolioSample && !soon) h += pricing(p, tiers);
     if (/suite/i.test(p.Category)) h += faq();
 
-    h += Form.html({
+    if (!portfolioSample) h += Form.html({
       mode: 'product', product: p.Product_Name, category: inquiryDefault, waText: waText,
       heading: soon ? 'Get notified at launch' : 'Enquire about ' + p.Product_Name,
       intro: /suite/i.test(p.Category) ? 'Tell us about your business and we\'ll scope your setup, database and workflows.' : 'Questions, a demo, or ready to start? Send a note and we\'ll get back to you.'
@@ -258,10 +262,10 @@
         steps.map(function (s, i) { return '<li><span class="step-n">' + (i + 1) + '</span><h3>' + esc(s.title) + '</h3><p>' + esc(s.desc) + '</p></li>'; }).join('') + '</ol></section>';
     }
     h += Form.html({
-      mode: 'custom', product: 'Custom Project', category: 'Custom Software Build',
+      mode: 'custom', product: 'Custom Project', category: Data.co('website_inquiry_category', 'Website & E-commerce Build'),
       waText: 'Hi ProEase Labs, I\'d like to discuss a custom software project.',
-      heading: 'Tell us what you need built',
-      intro: 'A few details are enough to start. We\'ll come back with questions or a proposed scope.'
+      heading: 'Plan your website or online store',
+      intro: 'Choose the website features you need, then tell us about your goals. For a different software project, choose that request type from the list.'
     });
     return h;
   }

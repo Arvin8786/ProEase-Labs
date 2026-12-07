@@ -3,15 +3,8 @@
  * Everything else (copy, products, pricing, links) comes from the Google Sheet.
  */
 window.PROEASE_CONFIG = {
-  // Paste your Apps Script Web App URL here (ends with /exec).
-  // Leave blank to run on the built-in sample content (forms fall back to WhatsApp).
-  API_URL: '',
-
-  // Bundled sample content, used on first load and whenever the sheet is unreachable.
-  FALLBACK_URL: './assets/data/fallback.json',
-
-  // localStorage cache. Cached content shows instantly; fresh content swaps in behind it.
-  CACHE_KEY: 'proease_cms_v2',
-  CACHE_MAX_AGE_MS: 10 * 60 * 1000,   // re-check the sheet at most every 10 minutes
+  // Paste the Google Apps Script Web App URL here (ends with /exec).
+  // This is the only source for public site content, pricing, and product links.
+  API_URL: 'https://script.google.com/macros/s/AKfycbwqXpSTNLD-FF2vndsTRypAXdrgCXQH6AQ3iAZOkBz6KjQDaU2P-QzeuT8_wxY69OMJAg/exec',
   FETCH_TIMEOUT_MS: 12000
 };

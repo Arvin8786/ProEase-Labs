@@ -1,32 +1,36 @@
 # ProEase Labs — Unified Parent Portal
 
 Static, build-free commercial showcase site (HTML + CSS + vanilla JS) driven by a Google Sheet.
-Contains **no product code**; it only renders public commercial content.
+Contains **no product code**; it renders public commercial content and provides a private central workspace for project links, requests and quotations.
 
-## Go live in 4 steps
-1. **Sheet:** create a Google Sheet → *Extensions → Apps Script* → paste `apps-script/Code.gs` and `apps-script/Seed.gs` → run `setupSheets()` (creates `Company_Profile`, `Products`, `Enquiries_&_Requests` with sample rows). CSV copies of the tabs are in `sheets/`.
+## Go live
+1. **Sheet:** open the Google Sheet → *Extensions → Apps Script* → add `Code.gs` and `Seed.gs` → run `setupSheets()`. This creates missing tabs, including `Quotations` and `Project_Links`, and preserves existing rows. Product names, descriptions and prices stay in `Products`; project and administrator links stay in the private project directory.
 2. **Deploy:** *Deploy → New deployment → Web app* (Execute as **Me**, access **Anyone**). Copy the `/exec` URL.
-3. **Connect:** paste that URL into `API_URL` in `assets/js/config.js`.
-4. **Publish:** GitHub → Settings → Pages → deploy from `main` / root.
+3. **Connect:** set that URL as `API_URL` in `assets/js/config.js`. The site loads public content directly from the sheet and shows an error instead of bundling or displaying sample product data when the sheet connection is unavailable.
+4. **Admin:** from the sheet menu, choose *ProEase CMS → Set / rotate admin password*. Open `/admin.html` on the published site to manage sub-businesses and project links, worker access, requests, and quotations. Workers receive read-only access to requests and project listings; owners can add, disable, or reset worker accounts. Temporary codes must be changed on first sign-in. Administrator links are available only to the owner; store links, never passwords. Passwords are salted and hashed; admin API calls require a short-lived session token.
+5. **Publish:** GitHub → Settings → Pages → deploy from `main` / root.
 
 Replace the placeholder contact details (`whatsapp_number`, `contact_email`, social URLs) in `Company_Profile`.
 
 ## Control sheet
-`sheets/ProEase_Labs_CMS.xlsx` (built by `tools/build_workbook.py`) is the ready-made workbook: a Start Here guide plus the three CMS tabs with dropdowns. Upload it to Google Drive and open it as a Google Sheet. `Company_Profile` > `featured_product_slug` picks the home page's featured Business Suite product. The **ProEase CMS** menu has *Check my content for mistakes*.
+`sheets/ProEase_Labs_CMS.xlsx` (built by `tools/build_workbook.py`) is the ready-made workbook: a Start Here guide, website CMS tabs, and a `Project_Links` directory. Upload it to Google Drive and open it as a Google Sheet. `Company_Profile` > `featured_product_slug` picks the home page's featured Business Suite product. The **ProEase CMS** menu has content checks, cache controls, setup, and admin-password setup.
 
 ## Editing content
-- Everything is edited in the sheet; changes appear after the cache expires (≤10 min) or on a hard refresh. Menu **ProEase CMS → Clear website cache** speeds it up.
-- Add a row in `Products` → it appears in the sidebar, home grid and gets `#/product/<slug>` automatically.
+- Everything displayed is edited in the sheet. The Apps Script server cache is cleared when the Company_Profile or Products sheet is edited.
+- Add a row in `Products` → it appears in the sidebar, home grid, quotation builder catalogue and gets `#/product/<slug>` automatically. No script edits are needed for new products or prices.
 - Lists use ` | ` between items and ` :: ` between title and description.
-- Pricing: if `TierN_Checkout_URL` is filled, the button opens it; if blank, it pre-fills the enquiry form. Set `Visible` to FALSE to hide a product.
-- `tools/build_seed.py` regenerates the CSVs, `Seed.gs` and `fallback.json` if you want to change the sample content in code.
+- Pricing: `TierN_Price` and the matching checkout URL/CTA are read from each product row. `Preview_URL` provides a sheet-managed link to an app prototype or portfolio sample. Set `Visible` to FALSE to hide a listing.
+- The signed-in admin console keeps project names, status, public/preview pages, linked product slugs, and administrator sign-in links in `Project_Links`. It seeds directory entries from `Products` and keeps a linked product's preview URL and visibility in sync. The public content endpoint never returns the `Admin_URL` column.
+- The owner manages assigned worker emails and temporary codes in the console. `Internal_Users` stores only salted password hashes and account metadata; keep the sheet private. Worker access is enforced by the Apps Script server, not just hidden buttons.
+- The local bundled fallback is not used to render the website. Product details, prices, checkout links, and prototype links come from the Google Sheet.
 
-## Moving to Render (private repo)
-Create a Render **Static Site**, publish directory `.`, no build command. All paths are relative, so nothing breaks. Only edit the 4 `CHANGE-ON-MIGRATION` URLs in `index.html` (social preview tags must be absolute). 
+## Hosting
+The project is a static site with the repository root as its publish directory and no build command. Set the Apps Script URL in `assets/js/config.js` before publishing.
 
 ## Notes
 - Social previews are read from `index.html` only (crawlers ignore `#/` routes), so every shared link shows the brand card.
 - Form posts use `text/plain` JSON to avoid CORS preflight. Spam is filtered by a honeypot field and duplicate guard; sheet formula injection is neutralised.
+- The admin console manages sub-businesses and project links, lists website requests, and creates itemised quotations with per-customer quantities, unit charges, discounts, reason tracking, PDF export and email delivery. WhatsApp uses the device share sheet when it supports file sharing; otherwise it downloads the PDF and opens a prefilled chat so the operator can attach the PDF.
 - The Company Network / Device Lock described on product pages are **marketing copy** for your ERP/HRM; this portal enforces nothing.
 
 ## Branding
