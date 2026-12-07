@@ -13,13 +13,14 @@ Contains **no product code**; it renders public commercial content and provides 
 Replace the placeholder contact details (`whatsapp_number`, `contact_email`, social URLs) in `Company_Profile`.
 
 ## Control sheet
-`sheets/ProEase_Labs_CMS.xlsx` (built by `tools/build_workbook.py`) is the ready-made workbook: a Start Here guide, website CMS tabs, and a `Project_Links` directory. Upload it to Google Drive and open it as a Google Sheet. `Company_Profile` > `featured_product_slug` picks the home page's featured Business Suite product. The **ProEase CMS** menu has content checks, cache controls, setup, and admin-password setup.
+`sheets/ProEase_Labs_CMS.xlsx` (built by `tools/build_workbook.py`) is the ready-made workbook: a Start Here guide, website CMS tabs, and a `Project_Links` directory. Upload it to Google Drive and open it as a Google Sheet. Run the **ProEase CMS → Set up / repair tabs** action to add the `Website_Features` catalogue. `Company_Profile` > `featured_product_slug` picks the home page's featured Business Suite product.
 
 ## Editing content
 - Everything displayed is edited in the sheet. The Apps Script server cache is cleared when the Company_Profile or Products sheet is edited.
 - Add a row in `Products` → it appears in the sidebar, home grid, quotation builder catalogue and gets `#/product/<slug>` automatically. No script edits are needed for new products or prices.
 - Lists use ` | ` between items and ` :: ` between title and description.
 - Pricing: `TierN_Price` and the matching checkout URL/CTA are read from each product row. `Preview_URL` provides a sheet-managed link to an app prototype or portfolio sample. Set `Visible` to FALSE to hide a listing.
+- Website build requests use the active rows in `Website_Features`. The owner can add or hide request options and set a default charge in the admin console; those rates prefill quotation lines and remain editable per customer.
 - The signed-in admin console keeps project names, status, public/preview pages, linked product slugs, and administrator sign-in links in `Project_Links`. It seeds directory entries from `Products` and keeps a linked product's preview URL and visibility in sync. The public content endpoint never returns the `Admin_URL` column.
 - The owner manages assigned worker emails and temporary codes in the console. `Internal_Users` stores only salted password hashes and account metadata; keep the sheet private. Worker access is enforced by the Apps Script server, not just hidden buttons.
 - The local bundled fallback is not used to render the website. Product details, prices, checkout links, and prototype links come from the Google Sheet.

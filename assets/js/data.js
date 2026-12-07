@@ -41,17 +41,18 @@
   }
 
   var Data = {
-    state: { company: {}, products: [], inquiryCategories: [], source: 'none' },
+    state: { company: {}, products: [], websiteFeatures: [], inquiryCategories: [], source: 'none' },
     _sig: '',
 
     apply: function (d, source) {
       Data.state = {
         company: publicCopy(d.company || {}),
         products: publicCopy(d.products || []),
+        websiteFeatures: publicCopy(d.websiteFeatures || []),
         inquiryCategories: publicCopy(d.inquiryCategories || []),
         source: source
       };
-      Data._sig = JSON.stringify([d.company, d.products]);
+      Data._sig = JSON.stringify([d.company, d.products, d.websiteFeatures]);
     },
 
     /** Loads current content from the sheet-backed Apps Script endpoint. */
@@ -68,7 +69,7 @@
       if (!C.API_URL) return Promise.resolve(false);
       return fetchJson(apiUrl(bust)).then(function (d) {
         if (!valid(d)) throw new Error('Bad CMS payload');
-        var sig = JSON.stringify([d.company, d.products]);
+        var sig = JSON.stringify([d.company, d.products, d.websiteFeatures]);
         if (sig !== Data._sig) {
           Data.apply(d, 'sheet');
           if (onUpdate) onUpdate();
@@ -111,6 +112,9 @@
     },
     categories: function () {
       return Data.state.inquiryCategories || [];
+    },
+    websiteFeatures: function () {
+      return Data.state.websiteFeatures || [];
     },
     whatsapp: function (text) {
       return U.waLink(Data.co('whatsapp_number'), text || Data.co('whatsapp_default_message'));

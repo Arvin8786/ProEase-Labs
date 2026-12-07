@@ -25,6 +25,7 @@ var CONFIG = {
   TAB_ENQUIRIES: 'Enquiries_&_Requests',
   TAB_QUOTES: 'Quotations',
   TAB_PROJECTS: 'Project_Links',
+  TAB_FEATURES: 'Website_Features',
   TAB_USERS: 'Internal_Users',
   CACHE_KEY: 'proease_cms_v1',
   CACHE_SECONDS: 300,            // 5 min server cache; cleared automatically on edit
@@ -193,7 +194,7 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteEmail'].indexOf(action) !== -1;
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail'].indexOf(action) !== -1;
 }
 
 function workerLogin_(body) {
@@ -251,9 +252,11 @@ function adminAction_(body) {
     if (body.sessionRole === 'worker') projects.forEach(function (p) { p.Admin_URL = ''; });
     return {
       ok: true,
+      adminVersion: 2,
       role: body.sessionRole || 'owner',
       requests: sheetObjects_(CONFIG.TAB_ENQUIRIES, 500),
       products: cms.products,
+      websiteFeatures: body.sessionRole === 'owner' ? websiteFeatureRows_(true) : [],
       projects: projects,
       company: cms.company,
       quotations: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_QUOTES, 250) : [],
@@ -262,6 +265,8 @@ function adminAction_(body) {
   }
   if (body.action === 'adminProjectSave') return saveProject_(body.project || {});
   if (body.action === 'adminUserSave') return saveWorker_(body.user || {});
+  if (body.action === 'adminFeatureSave') return saveWebsiteFeature_(body.feature || {});
+  if (body.action === 'adminRequestUpdate') return updateRequest_(body.request || {});
   if (body.action === 'adminQuoteSave') return saveQuote_(body.quote || {});
   if (body.action === 'adminQuotePdf') {
     var pdfQuote = findQuote_(String(body.quoteId || ''));
@@ -269,7 +274,8 @@ function adminAction_(body) {
     var pdf = quotePdf_(pdfQuote);
     return { ok: true, filename: pdf.getName(), mimeType: MimeType.PDF, base64: Utilities.base64Encode(pdf.getBytes()) };
   }
-  if (body.action === 'adminQuoteEmail') return emailQuote_(String(body.quoteId || ''));
+  if (body.action === 'adminQuoteDocument') return quoteDocument_(String(body.quoteId || ''), String(body.documentType || 'quotation'), body.receipt || {});
+  if (body.action === 'adminQuoteEmail') return emailQuote_(String(body.quoteId || ''), String(body.documentType || 'quotation'));
   throw new Error('Unknown admin action.');
 }
 
@@ -331,6 +337,47 @@ function saveWorker_(input) {
   return { ok: true, user: publicUser_(record), temporaryCodeSet: !!temporaryCode };
 }
 
+function saveWebsiteFeature_(input) {
+  var name = cleanText_(input.Feature_Name, 120);
+  var description = cleanText_(input.Description, 300);
+  var rawPrice = input.Default_Price === '' || input.Default_Price == null ? 0 : Number(input.Default_Price);
+  if (name.length < 2) throw new Error('Enter a feature name.');
+  if (!isFinite(rawPrice) || rawPrice < 0 || rawPrice > 1000000000) throw new Error('Enter a valid default charge.');
+  var sheet = getOrCreateTab_(CONFIG.TAB_FEATURES, SEED.featureHeaders);
+  var id = cleanText_(input.Feature_ID, 120) || slugify_(name) + '-' + Utilities.getUuid().slice(0, 6).toLowerCase();
+  var row = findRowByValue_(sheet, 'Feature_ID', id);
+  var record = {
+    Feature_ID: id,
+    Feature_Name: name,
+    Description: description,
+    Default_Price: cents_(rawPrice),
+    Active: String(input.Active).toUpperCase() === 'FALSE' ? 'FALSE' : 'TRUE',
+    Sort_Order: Math.max(0, Math.floor(Number(input.Sort_Order) || 0)),
+    Updated_At: new Date()
+  };
+  if (row) writeObjectRow_(sheet, row, record);
+  else appendObject_(sheet, record);
+  clearCache();
+  return { ok: true, feature: record };
+}
+
+function updateRequest_(input) {
+  var reference = cleanText_(input.Reference, 100);
+  var status = cleanText_(input.Status, 40);
+  var allowed = ['New', 'Contacted', 'Demo Scheduled', 'Quoted', 'Won', 'Lost'];
+  if (!reference) throw new Error('Request reference is missing.');
+  if (allowed.indexOf(status) === -1) throw new Error('Choose a valid request status.');
+  var sheet = ss_().getSheetByName(CONFIG.TAB_ENQUIRIES);
+  var row = findRowByValue_(sheet, 'Reference', reference);
+  if (!row) throw new Error('This request could not be found. Refresh the inbox and try again.');
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+  var statusCol = headers.indexOf('Status') + 1;
+  var notesCol = headers.indexOf('Follow_Up_Notes') + 1;
+  if (statusCol) sheet.getRange(row, statusCol).setValue(status);
+  if (notesCol) sheet.getRange(row, notesCol).setValue(safeCell_(cleanText_(input.Follow_Up_Notes, 2000)));
+  return { ok: true, Reference: reference, Status: status };
+}
+
 function saveQuote_(input) {
   var lines = Array.isArray(input.lines) ? input.lines : [];
   var cleanLines = lines.map(function (line) {
@@ -378,6 +425,19 @@ function saveQuote_(input) {
 
   var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
   var rowNumber = findRowByValue_(sheet, 'Quote_ID', id);
+  if (rowNumber) {
+    var existingQuote = rowObject_(sheet, rowNumber);
+    var changedFields = ['Request_Reference', 'Customer_Name', 'Customer_Company', 'Customer_Email', 'Customer_Phone', 'Currency', 'Line_Items_JSON', 'Subtotal', 'Discount_Type', 'Discount_Value', 'Discount_Amount', 'Total', 'Validity_Days', 'Discount_Reason', 'Notes'];
+    var changed = changedFields.some(function (key) {
+      var before = key === 'Subtotal' || key === 'Discount_Value' || key === 'Discount_Amount' || key === 'Total' || key === 'Validity_Days'
+        ? amountNumber_(existingQuote[key]) !== amountNumber_(quote[key])
+        : String(existingQuote[key] || '') !== String(quote[key] || '');
+      return before;
+    });
+    quote.Created_At = existingQuote.Created_At || quote.Created_At;
+    quote.Status = changed ? 'Draft' : (existingQuote.Status || 'Draft');
+    quote.Sent_At = changed ? '' : (existingQuote.Sent_At || '');
+  }
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
   var row = headers.map(function (header) {
     var value = quote.hasOwnProperty(header) ? quote[header] : '';
@@ -389,40 +449,80 @@ function saveQuote_(input) {
   return { ok: true, quote: quote };
 }
 
-function emailQuote_(quoteId) {
+function emailQuote_(quoteId, documentType) {
   var quote = findQuote_(quoteId);
   if (!quote) throw new Error('Quotation not found.');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(quote.Customer_Email || '')) throw new Error('This customer has no valid email address.');
-  var pdf = quotePdf_(quote);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(quote.Customer_Email || '')) throw new Error('Add a valid customer email address before sending.');
+  var type = documentType === 'invoice' ? 'invoice' : 'quotation';
+  var pdf = quotePdf_(quote, type, {});
   var brand = getCms_(true).company.brand_name || 'ProEase Labs';
-  MailApp.sendEmail({
-    to: quote.Customer_Email,
-    subject: 'Quotation ' + quote.Quote_ID + ' from ' + brand,
-    body: 'Hello ' + quote.Customer_Name + ',\n\nPlease find your quotation attached. It is valid for ' + quote.Validity_Days + ' days.\n\nRegards,\n' + brand,
-    attachments: [pdf]
-  });
-  updateQuoteFields_(quoteId, { Status: 'Emailed', Sent_At: new Date() });
-  return { ok: true, message: 'Quotation emailed to ' + quote.Customer_Email + '.' };
+  try {
+    MailApp.sendEmail({
+      to: quote.Customer_Email,
+      subject: (type === 'invoice' ? 'Invoice ' : 'Quotation ') + quote.Quote_ID + ' from ' + brand,
+      body: 'Hello ' + quote.Customer_Name + ',\n\nPlease find your ' + type + ' attached.\n\nRegards,\n' + brand,
+      attachments: [pdf]
+    });
+  } catch (err) {
+    var reason = String(err && err.message || err);
+    if (/authori[sz]|permission|scope/i.test(reason)) throw new Error('Email sending needs authorisation. In the Google Sheet, run ProEase CMS → Authorize quotation email, then try again.');
+    throw new Error('Email could not be sent: ' + reason);
+  }
+  updateQuoteFields_(quoteId, { Status: type === 'invoice' ? 'Invoiced' : 'Emailed', Sent_At: new Date() });
+  return { ok: true, message: (type === 'invoice' ? 'Invoice' : 'Quotation') + ' emailed to ' + quote.Customer_Email + '.' };
 }
 
-function quotePdf_(quote) {
+function quoteDocument_(quoteId, documentType, receiptInfo) {
+  var quote = findQuote_(quoteId);
+  if (!quote) throw new Error('Quotation not found.');
+  var type = ['quotation', 'invoice', 'receipt'].indexOf(documentType) > -1 ? documentType : 'quotation';
+  var info = receiptInfo || {};
+  if (type === 'receipt') {
+    info.amount = Number(info.amount);
+    if (!isFinite(info.amount) || info.amount <= 0 || info.amount > amountNumber_(quote.Total)) throw new Error('Enter a payment amount greater than zero and no more than the quotation total.');
+    info.method = cleanText_(info.method, 50) || 'Other';
+    info.paymentDate = cleanText_(info.paymentDate, 20) || Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyyy-MM-dd');
+    info.reference = cleanText_(info.reference, 120);
+  }
+  var pdf = quotePdf_(quote, type, info);
+  return { ok: true, filename: pdf.getName(), mimeType: MimeType.PDF, base64: Utilities.base64Encode(pdf.getBytes()) };
+}
+
+function quotePdf_(quote, documentType, receiptInfo) {
   var company = getCms_(true).company || {};
   var lines = [];
   try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
+  var type = ['quotation', 'invoice', 'receipt'].indexOf(documentType) > -1 ? documentType : 'quotation';
+  var title = type === 'invoice' ? 'INVOICE' : (type === 'receipt' ? 'PAYMENT RECEIPT' : 'QUOTATION');
+  var issued = new Date();
+  var id = type === 'invoice' ? 'INV-' + quote.Quote_ID : (type === 'receipt' ? 'RCT-' + quote.Quote_ID + '-' + Utilities.getUuid().slice(0, 6).toUpperCase() : quote.Quote_ID);
   var currency = String(quote.Currency || 'MYR').toUpperCase();
   var money = function (n) { return escHtml_(currency === 'MYR' || currency === 'RM' ? 'RM ' : currency + ' ') + Number(n || 0).toFixed(2); };
   var tableRows = lines.map(function (line) {
-    return '<tr><td>' + escHtml_(line.description) + '</td><td class="num">' + Number(line.quantity) + '</td><td class="num">' + money(line.unitPrice) + '</td><td class="num">' + money(line.amount) + '</td></tr>';
+    var amount = amountNumber_(line.amount == null ? Number(line.quantity || 0) * Number(line.unitPrice || 0) : line.amount);
+    return '<tr><td>' + escHtml_(line.description) + '</td><td class="num">' + Number(line.quantity) + '</td><td class="num">' + money(line.unitPrice) + '</td><td class="num">' + money(amount) + '</td></tr>';
   }).join('');
+  var receipt = receiptInfo || {};
+  var receiptAmount = Number(receipt.amount || 0);
+  var contact = [company.contact_email, company.contact_phone, company.location].filter(Boolean).map(escHtml_).join(' &nbsp;·&nbsp; ');
+  var details = type === 'quotation'
+    ? '<div class="meta-row"><span>Valid for</span><strong>' + Number(quote.Validity_Days || 14) + ' days</strong></div><div class="meta-row"><span>Expires</span><strong>' + escHtml_(formatDate_(new Date(issued.getTime() + Number(quote.Validity_Days || 14) * 86400000))) + '</strong></div>'
+    : (type === 'invoice'
+      ? '<div class="meta-row"><span>Payment status</span><strong>Payment due</strong></div><div class="meta-row"><span>Due date</span><strong>' + escHtml_(formatDate_(new Date(issued.getTime() + Number(quote.Validity_Days || 14) * 86400000))) + '</strong></div>'
+      : '<div class="meta-row"><span>Payment date</span><strong>' + escHtml_(formatDate_(receipt.paymentDate || issued)) + '</strong></div><div class="meta-row"><span>Payment method</span><strong>' + escHtml_(receipt.method || 'Other') + '</strong></div>' + (receipt.reference ? '<div class="meta-row"><span>Payment reference</span><strong>' + escHtml_(receipt.reference) + '</strong></div>' : ''));
+  var paymentTotals = type === 'receipt'
+    ? '<div class="total-row"><span>Amount received</span><strong>' + money(receiptAmount) + '</strong></div><div class="total-row grand"><span>Balance remaining</span><strong>' + money(Math.max(0, amountNumber_(quote.Total) - receiptAmount)) + '</strong></div>'
+    : '<div class="total-row"><span>Subtotal</span><strong>' + money(amountNumber_(quote.Subtotal)) + '</strong></div><div class="total-row"><span>Discount</span><strong>− ' + money(amountNumber_(quote.Discount_Amount)) + '</strong></div><div class="total-row grand"><span>Total due</span><strong>' + money(amountNumber_(quote.Total)) + '</strong></div>';
+  var notes = quote.Notes ? '<div class="notes"><strong>Notes</strong><p>' + escHtml_(quote.Notes).replace(/\n/g, '<br>') + '</p></div>' : '';
   var html = '<!doctype html><html><head><meta charset="utf-8"><style>' +
-    'body{font:12px Arial,sans-serif;color:#172338;padding:38px}h1{font-size:25px;margin:0 0 6px;color:#0b2854}.muted{color:#63748a}.top{display:flex;justify-content:space-between;border-bottom:2px solid #14b8c4;padding-bottom:22px}.cols{display:flex;justify-content:space-between;margin:26px 0}table{width:100%;border-collapse:collapse;margin-top:22px}th{background:#edf3f8;text-align:left}th,td{padding:10px;border-bottom:1px solid #dce5ee}.num{text-align:right;white-space:nowrap}.totals{margin:20px 0 0 auto;width:260px}.totals div{display:flex;justify-content:space-between;padding:5px 0}.grand{font-size:17px;font-weight:bold;border-top:2px solid #0b2854;margin-top:6px;padding-top:10px!important}.notes{margin-top:30px;white-space:pre-wrap}.foot{margin-top:50px;border-top:1px solid #dce5ee;padding-top:12px;color:#63748a;font-size:10px}' +
-    '</style></head><body><div class="top"><div><h1>' + escHtml_(company.brand_name || 'ProEase Labs') + '</h1><div class="muted">' + escHtml_(company.contact_email || '') + '</div></div><div><strong>QUOTATION</strong><br>' + escHtml_(quote.Quote_ID) + '<br><span class="muted">' + escHtml_(formatDate_(quote.Created_At)) + '</span></div></div>' +
-    '<div class="cols"><div><strong>Prepared for</strong><br>' + escHtml_(quote.Customer_Name) + '<br>' + escHtml_(quote.Customer_Company || '') + '<br>' + escHtml_(quote.Customer_Email || '') + '<br>' + escHtml_(quote.Customer_Phone || '') + '</div><div><strong>Valid for</strong><br>' + Number(quote.Validity_Days || 14) + ' days</div></div>' +
-    '<table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Amount</th></tr></thead><tbody>' + tableRows + '</tbody></table>' +
-    '<div class="totals"><div><span>Subtotal</span><span>' + money(quote.Subtotal) + '</span></div><div><span>Discount</span><span>− ' + money(quote.Discount_Amount) + '</span></div><div class="grand"><span>Total</span><span>' + money(quote.Total) + '</span></div></div>' +
-    (quote.Notes ? '<div class="notes"><strong>Notes</strong><br>' + escHtml_(quote.Notes) + '</div>' : '') +
-    '<div class="foot">This quotation is valid for ' + Number(quote.Validity_Days || 14) + ' days from the issue date. Final scope is subject to written acceptance.</div></body></html>';
-  return HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName('ProEase-Quote-' + quote.Quote_ID + '.pdf');
+    '@page{size:A4;margin:18mm}body{font:11px Arial,sans-serif;color:#1b2b42;margin:0}*{box-sizing:border-box}.brandbar{height:8px;background:#0d91a2;margin-bottom:25px}.header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #dce4ec;padding-bottom:20px}.brand{font-size:23px;font-weight:bold;letter-spacing:-.4px;color:#102747}.contact{margin-top:7px;color:#6b7b90;font-size:9px;line-height:1.6}.doc{text-align:right}.doc h1{font-size:25px;letter-spacing:1px;color:#102747;margin:0 0 8px}.doc-id{font-size:12px;font-weight:bold;color:#0d91a2}.doc-date{font-size:10px;color:#65768b;margin-top:6px}.parties{display:flex;justify-content:space-between;gap:35px;margin:24px 0}.party{width:55%;line-height:1.65}.party-label{display:block;margin-bottom:7px;text-transform:uppercase;letter-spacing:1px;font-size:9px;font-weight:bold;color:#718198}.party strong{font-size:13px;color:#17283e}.meta{width:38%;padding:12px 14px;background:#f4f7fa;border-radius:7px}.meta-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:9px;border-bottom:1px solid #e3e9ef}.meta-row:last-child{border:0}.meta-row span{color:#718198}.meta-row strong{text-align:right}.reference{font-size:9px;color:#66778c;margin-top:-8px;margin-bottom:17px}table{width:100%;border-collapse:collapse}thead th{padding:10px 9px;background:#102747;color:#fff;text-align:left;font-size:8px;text-transform:uppercase;letter-spacing:.6px}tbody td{padding:11px 9px;border-bottom:1px solid #e6ebf1;font-size:10px}tbody tr:nth-child(even){background:#f8fafc}.num{text-align:right;white-space:nowrap}.totals{width:275px;margin:18px 0 0 auto}.total-row{display:flex;justify-content:space-between;padding:6px 8px;font-size:10px;color:#58697e}.grand{margin-top:5px;padding:11px 9px;border-top:2px solid #102747;color:#102747;font-size:13px;font-weight:bold}.notes{margin-top:22px;padding:12px 14px;background:#f5f8fb;border-left:3px solid #0d91a2;line-height:1.6}.notes p{margin:5px 0 0;color:#52647a}.payment-info{margin-top:18px;padding:12px 14px;border:1px solid #dce4ec;border-radius:7px;font-size:9px;line-height:1.6;color:#516379}.footer{margin-top:34px;padding-top:11px;border-top:1px solid #dce4ec;color:#8491a1;font-size:8px;line-height:1.5}.footer strong{color:#52647a}' +
+    '</style></head><body><div class="brandbar"></div><header class="header"><div><div class="brand">' + escHtml_(company.brand_name || 'ProEase Labs') + '</div>' + (contact ? '<div class="contact">' + contact + '</div>' : '') + '</div><div class="doc"><h1>' + title + '</h1><div class="doc-id">' + escHtml_(id) + '</div><div class="doc-date">Issued ' + escHtml_(formatDate_(issued)) + '</div></div></header>' +
+    '<section class="parties"><div class="party"><span class="party-label">' + (type === 'receipt' ? 'Received from' : 'Prepared for') + '</span><strong>' + escHtml_(quote.Customer_Name || '') + '</strong><br>' + escHtml_(quote.Customer_Company || '') + '<br>' + escHtml_(quote.Customer_Email || '') + '<br>' + escHtml_(quote.Customer_Phone || '') + '</div><div class="meta">' + details + '</div></section>' +
+    '<div class="reference">' + (type === 'quotation' ? 'Reference' : 'Based on quotation') + ': ' + escHtml_(quote.Quote_ID) + '</div><table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit charge</th><th class="num">Amount</th></tr></thead><tbody>' + tableRows + '</tbody></table>' +
+    '<div class="totals">' + (type === 'receipt' ? '<div class="total-row"><span>Invoice total</span><strong>' + money(amountNumber_(quote.Total)) + '</strong></div>' : '') + paymentTotals + '</div>' + notes +
+    '<footer class="footer"><strong>' + escHtml_(company.brand_name || 'ProEase Labs') + '</strong> · Thank you for your business. ' + (type === 'quotation' ? 'This quotation is subject to written acceptance and is valid until the expiry date above.' : (type === 'invoice' ? 'Please arrange payment by the due date shown above.' : 'This document confirms the payment amount recorded above.')) + '</footer></body></html>';
+  var filePrefix = type === 'invoice' ? 'Invoice-' : (type === 'receipt' ? 'Receipt-' : 'Quotation-');
+  return HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName('ProEase-' + filePrefix + id + '.pdf');
 }
 
 function sheetObjects_(tabName, limit) {
@@ -586,9 +686,31 @@ function makeQuoteId_() {
 }
 
 function cents_(value) { return Math.round((Number(value) + Number.EPSILON) * 100) / 100; }
+function amountNumber_(value) { var normalized = String(value == null ? '' : value).replace(/,/g, '').replace(/[^0-9.\-]/g, ''); var amount = Number(normalized); return isFinite(amount) ? amount : 0; }
 function cleanText_(value, max) { return String(value == null ? '' : value).replace(/[\u0000-\u001F]/g, ' ').trim().slice(0, max || CONFIG.MAX_FIELD_LENGTH); }
 function escHtml_(value) { return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function formatDate_(value) { var d = value instanceof Date ? value : new Date(value); return isNaN(d.getTime()) ? String(value || '') : Utilities.formatDate(d, 'Asia/Kuala_Lumpur', 'dd MMM yyyy'); }
+
+function websiteFeatureRows_(includeInactive) {
+  return sheetObjects_(CONFIG.TAB_FEATURES, 500)
+    .filter(function (feature) {
+      return feature.Feature_ID && feature.Feature_Name && (includeInactive || String(feature.Active).toUpperCase() !== 'FALSE');
+    })
+    .sort(function (a, b) {
+      return (Number(a.Sort_Order) || 9999) - (Number(b.Sort_Order) || 9999) || String(a.Feature_Name).localeCompare(String(b.Feature_Name));
+    });
+}
+
+function publicWebsiteFeatures_() {
+  return websiteFeatureRows_(false).map(function (feature) {
+    return {
+      Feature_ID: feature.Feature_ID,
+      Feature_Name: feature.Feature_Name,
+      Description: feature.Description || '',
+      Sort_Order: feature.Sort_Order || ''
+    };
+  });
+}
 
 /* ============================== CMS READ ============================== */
 
@@ -631,6 +753,7 @@ function getCms_(fresh) {
     updatedAt: new Date().toISOString(),
     company: company,
     products: products,
+    websiteFeatures: publicWebsiteFeatures_(),
     inquiryCategories: String(company.inquiry_categories || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean)
   };
 
@@ -643,7 +766,7 @@ function getCms_(fresh) {
 function onEdit(e) {
   try {
     var name = e && e.range && e.range.getSheet().getName();
-    if (name === CONFIG.TAB_COMPANY || name === CONFIG.TAB_PRODUCTS || name === CONFIG.TAB_PROJECTS) clearCache();
+    if (name === CONFIG.TAB_COMPANY || name === CONFIG.TAB_PRODUCTS || name === CONFIG.TAB_PROJECTS || name === CONFIG.TAB_FEATURES) clearCache();
   } catch (ignore) {}
 }
 
@@ -658,7 +781,14 @@ function onOpen() {
     .addItem('Preview JSON (logs)', 'previewJson')
     .addSeparator()
     .addItem('Set / rotate admin password', 'configureAdminPassword')
+    .addItem('Authorize quotation email', 'authorizeQuotationEmail')
     .addToUi();
+}
+
+/** Run once as the sheet owner to grant the script permission to email PDFs. */
+function authorizeQuotationEmail() {
+  var remaining = MailApp.getRemainingDailyQuota();
+  try { SpreadsheetApp.getUi().alert('Quotation email is authorised. Remaining daily recipients: ' + remaining + '.'); } catch (ignore) { Logger.log('Quotation email is authorised.'); }
 }
 
 /**
@@ -699,6 +829,11 @@ function setupSheets() {
 
   getOrCreateTab_(CONFIG.TAB_PROJECTS, SEED.projectHeaders);
   syncProjectDirectory_();
+  var featureSheet = getOrCreateTab_(CONFIG.TAB_FEATURES, SEED.featureHeaders);
+  if (featureSheet.getLastRow() < 2 && SEED.websiteFeatures.length) {
+    featureSheet.getRange(2, 1, SEED.websiteFeatures.length, SEED.featureHeaders.length).setValues(SEED.websiteFeatures);
+  }
+  featureSheet.setFrozenRows(1);
   var users = getOrCreateTab_(CONFIG.TAB_USERS, SEED.userHeaders);
   var userStatusCol = SEED.userHeaders.indexOf('Status') + 1;
   users.getRange(2, userStatusCol, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['Active', 'Disabled'], true).setAllowInvalid(false).build());

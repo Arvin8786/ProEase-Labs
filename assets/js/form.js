@@ -37,9 +37,11 @@
       var budgets = U.list(Data.co('custom_budget_options'));
       var times = U.list(Data.co('custom_timeline_options'));
       var websiteCategory = Data.co('website_inquiry_category', 'Website & E-commerce Build');
-      var websiteFeatures = U.list(Data.co('website_feature_options'));
+      var featureRows = Data.websiteFeatures();
+      var websiteFeatures = featureRows.length ? featureRows.map(function (f) { return f.Feature_Name; }) : U.list(Data.co('website_feature_options'));
       var websiteOptions = websiteFeatures.map(function (feature, i) {
-        return '<label class="feature-option"><input type="checkbox" name="f-feature" value="' + U.esc(feature) + '" id="f-feature-' + i + '"><span>' + U.esc(feature) + '</span></label>';
+        var detail = featureRows[i] && featureRows[i].Description ? '<small>' + U.esc(featureRows[i].Description) + '</small>' : '';
+        return '<label class="feature-option"><input type="checkbox" name="f-feature" value="' + U.esc(feature) + '" id="f-feature-' + i + '"><span>' + U.esc(feature) + detail + '</span></label>';
       }).join('');
       var wa = Data.whatsapp(ctx.waText || '');
 
@@ -57,7 +59,7 @@
         (custom ? field('f-budget', 'Budget range', { type: 'select', options: opts(budgets, '', 'Select…') }) +
           field('f-timeline', 'Timeline', { type: 'select', options: opts(times, '', 'Select…') }) :
           field('f-plan', 'Selected plan', { attrs: ' placeholder="Pick a plan above or type one"' })) +
-        (custom && websiteFeatures.length ? '<fieldset class="website-features" id="website-features" hidden><legend>Website features you may need</legend><p>Select any features you have in mind. You can change this list in the Google Sheet.</p><div class="feature-options">' + websiteOptions + '</div>' +
+        (custom && websiteFeatures.length ? '<fieldset class="website-features" id="website-features" hidden><legend>Website features you may need</legend><p>Select all the features you would like us to consider. You can add other requirements below.</p><div class="feature-options">' + websiteOptions + '</div>' +
           field('f-feature-other', 'Other feature', { full: true, attrs: ' placeholder="Add another feature" maxlength="160"' }) + '</fieldset>' : '') +
         field('f-message', custom ? 'What do you need built?' : 'Tell us about your business', {
           type: 'textarea', full: true, rows: 5,
