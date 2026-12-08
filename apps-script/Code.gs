@@ -517,52 +517,6 @@ function payLinkNote_(quote, type) {
   try { return '\n\nReview and accept this quotation online (then get your invoice and pay):\n' + adminPayLink_(quote.Quote_ID).link; } catch (ignore) { return ''; }
 }
 
-function quotePdf_(quote, documentType, receiptInfo) {
-  var company = getCms_(true).company || {};
-  var logo = documentLogoDataUri_(company);
-  var brandName = company.brand_name || 'ProEase Labs';
-  var lines = [];
-  try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
-  var type = ['quotation', 'invoice', 'receipt'].indexOf(documentType) > -1 ? documentType : 'quotation';
-  var title = type === 'invoice' ? 'INVOICE' : (type === 'receipt' ? 'PAYMENT RECEIPT' : 'QUOTATION');
-  var issued = (type !== 'quotation' && asDate_(quote.Accepted_At)) || new Date();
-  var id = type === 'invoice' ? 'INV-' + quote.Quote_ID : (type === 'receipt' ? (receiptInfo && receiptInfo.receiptNo ? receiptInfo.receiptNo : 'RCT-' + quote.Quote_ID + '-' + Utilities.getUuid().slice(0, 6).toUpperCase()) : quote.Quote_ID);
-  var currency = String(quote.Currency || 'MYR').toUpperCase();
-  var money = function (n) {
-    var value = Number(n || 0);
-    return escHtml_(currency === 'MYR' || currency === 'RM' ? 'RM ' : currency + ' ') + value.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
-  var tableRows = lines.map(function (line) {
-    var amount = amountNumber_(line.amount == null ? Number(line.quantity || 0) * Number(line.unitPrice || 0) : line.amount);
-    return '<tr><td>' + escHtml_(line.description) + '</td><td class="num">' + Number(line.quantity) + '</td><td class="num">' + money(line.unitPrice) + '</td><td class="num">' + money(amount) + '</td></tr>';
-  }).join('');
-  var receipt = receiptInfo || {};
-  var receiptAmount = Number(receipt.amount || 0);
-  var contact = [company.contact_email, company.contact_phone, company.location].filter(Boolean).map(escHtml_).join(' &nbsp;·&nbsp; ');
-  var details = type === 'quotation'
-    ? '<div class="meta-row"><span>Valid until</span><strong>' + escHtml_(formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000))) + '</strong></div>'
-    : (type === 'invoice'
-      ? '<div class="meta-row"><span>Status</span><strong>Payment due</strong></div><div class="meta-row"><span>Due date</span><strong>' + escHtml_(formatDate_(new Date(issued.getTime() + Number(quote.Validity_Days || 14) * 86400000))) + '</strong></div>'
-      : '<div class="meta-row"><span>Payment date</span><strong>' + escHtml_(formatDate_(receipt.paymentDate || issued)) + '</strong></div><div class="meta-row"><span>Payment method</span><strong>' + escHtml_(receipt.method || 'Other') + '</strong></div>' + (receipt.reference ? '<div class="meta-row"><span>Payment reference</span><strong>' + escHtml_(receipt.reference) + '</strong></div>' : ''));
-  var paymentTotals = type === 'receipt'
-    ? '<div class="total-row"><span>Original invoice total</span><strong>' + money(amountNumber_(quote.Total)) + '</strong></div><div class="total-row received"><span>Payment received</span><strong>' + money(receiptAmount) + '</strong></div><div class="total-row grand"><span>Balance remaining</span><strong>' + money(Math.max(0, amountNumber_(quote.Total) - receiptAmount)) + '</strong></div>'
-    : '<div class="total-row"><span>Subtotal</span><strong>' + money(amountNumber_(quote.Subtotal)) + '</strong></div><div class="total-row"><span>Discount</span><strong>− ' + money(amountNumber_(quote.Discount_Amount)) + '</strong></div><div class="total-row grand"><span>' + (type === 'invoice' ? 'Amount due' : 'Total') + '</span><strong>' + money(amountNumber_(quote.Total)) + '</strong></div>';
-  var notes = quote.Notes ? '<div class="notes"><div class="block-label">NOTES</div><p>' + escHtml_(quote.Notes).replace(/\n/g, '<br>') + '</p></div>' : '';
-  var logoHtml = logo
-    ? '<img class="logo" src="' + logo + '" alt="">'
-    : '<div class="logo-fallback">PE</div>';
-  var documentLabel = type === 'receipt' ? 'PAYMENT CONFIRMATION' : (type === 'invoice' ? 'PAYMENT REQUEST' : 'PROJECT PROPOSAL');
-  var html = '<!doctype html><html><head><meta charset="utf-8"><style>' +
-    '@page{size:A4;margin:14mm 16mm 16mm}*{box-sizing:border-box}body{font:10px Arial,sans-serif;color:#1b2b42;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}.header{display:flex;align-items:center;justify-content:space-between;gap:18px;background:#102747;color:#fff;border-radius:12px;padding:18px 20px;margin-bottom:23px}.brand-lockup{display:flex;align-items:center;gap:13px;min-width:0}.logo,.logo-fallback{width:54px;height:54px;flex:0 0 54px;object-fit:contain;border-radius:9px;border:1px solid #294664;background:#071a30;padding:2px}.logo-fallback{display:flex;align-items:center;justify-content:center;color:#22d3ee;font-size:20px;font-weight:bold}.brand{font-size:20px;font-weight:bold;letter-spacing:-.3px;color:#fff}.tagline{font-size:8px;letter-spacing:1.1px;color:#8bdcea;text-transform:uppercase;margin-top:4px}.contact{margin-top:8px;color:#d1dae6;font-size:8px;line-height:1.55}.doc{text-align:right;min-width:185px}.doc-kicker{font-size:8px;letter-spacing:1.25px;color:#8bdcea;font-weight:bold}.doc h1{font-size:21px;letter-spacing:1px;color:#fff;margin:5px 0 6px}.doc-id{font-size:10px;font-weight:bold;color:#fff}.doc-date{font-size:8px;color:#c2cede;margin-top:5px}.parties{display:flex;justify-content:space-between;gap:24px;margin:0 0 20px}.party{width:55%;line-height:1.7;padding:12px 14px;border:1px solid #e1e7ef;border-radius:8px}.block-label,.party-label{display:block;margin-bottom:7px;text-transform:uppercase;letter-spacing:1px;font-size:8px;font-weight:bold;color:#637891}.party strong{font-size:12px;color:#17283e}.party-detail{color:#586b81}.meta{width:41%;padding:10px 13px;background:#f3f7fa;border:1px solid #e6edf3;border-radius:8px}.meta-row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:8px;border-bottom:1px solid #e0e7ee}.meta-row:last-child{border:0}.meta-row span{color:#718198}.meta-row strong{text-align:right;color:#203852}.reference{display:flex;justify-content:space-between;gap:12px;padding:9px 11px;background:#f3f7fa;border-left:3px solid #0d91a2;color:#52667e;font-size:8px;margin:0 0 12px}.reference strong{color:#17283e}table{width:100%;border-collapse:collapse;page-break-inside:auto}thead{display:table-header-group}thead th{padding:10px 9px;background:#102747;color:#fff;text-align:left;font-size:8px;text-transform:uppercase;letter-spacing:.55px}tbody tr{page-break-inside:avoid}tbody td{padding:10px 9px;border-bottom:1px solid #e6ebf1;font-size:9px;line-height:1.45}tbody tr:nth-child(even){background:#f8fafc}.num{text-align:right;white-space:nowrap}.totals{width:270px;margin:17px 0 0 auto;padding:8px 10px 5px;border:1px solid #e3eaf1;border-radius:8px}.total-row{display:flex;justify-content:space-between;gap:12px;padding:6px 2px;font-size:9px;color:#58697e}.total-row strong{color:#1b2b42}.received{color:#087b79;font-weight:bold}.received strong{color:#087b79}.grand{margin-top:5px;padding:10px 2px 5px;border-top:2px solid #102747;color:#102747;font-size:12px;font-weight:bold}.grand strong{font-size:13px;color:#102747}.notes{margin-top:18px;padding:12px 14px;background:#f5f8fb;border:1px solid #e3eaf1;border-left:3px solid #0d91a2;border-radius:4px;line-height:1.6}.notes p{margin:5px 0 0;color:#52647a}.footer{margin-top:28px;padding-top:10px;border-top:1px solid #dce4ec;color:#8491a1;font-size:8px;line-height:1.55}.footer strong{color:#334b65}.footer-row{display:flex;justify-content:space-between;gap:12px}.footer-note{margin-top:4px}.receipt-stamp{display:inline-block;color:#087b79;font-size:8px;font-weight:bold;letter-spacing:1px;border:1px solid #98d9d3;border-radius:20px;padding:5px 9px;margin-top:12px}' +
-    '</style></head><body><header class="header"><div class="brand-lockup">' + logoHtml + '<div><div class="brand">' + escHtml_(brandName) + '</div><div class="tagline">Practical business software</div>' + (contact ? '<div class="contact">' + contact + '</div>' : '') + '</div></div><div class="doc"><div class="doc-kicker">' + documentLabel + '</div><h1>' + title + '</h1><div class="doc-id">' + escHtml_(id) + '</div><div class="doc-date">Issued ' + escHtml_(formatDate_(issued)) + '</div></div></header>' +
-    '<section class="parties"><div class="party"><span class="party-label">' + (type === 'receipt' ? 'Received from' : 'Prepared for') + '</span><strong>' + escHtml_(quote.Customer_Name || '') + '</strong>' + (quote.Customer_Company ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Company) + '</span>' : '') + (quote.Customer_Email ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Email) + '</span>' : '') + (quote.Customer_Phone ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Phone) + '</span>' : '') + '</div><div class="meta">' + details + '</div></section>' +
-    '<div class="reference"><span>' + (type === 'quotation' ? 'Quotation reference' : 'Original quotation') + '</span><strong>' + escHtml_(quote.Quote_ID) + '</strong></div><table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit charge</th><th class="num">Amount</th></tr></thead><tbody>' + tableRows + '</tbody></table>' +
-    '<div class="totals">' + paymentTotals + '</div>' + (type === 'invoice' ? invoicePaymentBlock_(quote) : '') + (type === 'receipt' ? '<div class="receipt-stamp">PAYMENT RECORDED</div>' : '') + notes +
-    '<footer class="footer"><div class="footer-row"><strong>' + escHtml_(brandName) + '</strong><span>' + escHtml_(company.location || '') + '</span></div><div class="footer-note">' + (type === 'quotation' ? 'This proposal is valid until the expiry date above and subject to written acceptance.' : (type === 'invoice' ? 'Please arrange payment by the due date shown above. Contact us if you have any questions.' : 'This document confirms the payment recorded above. Please retain it for your records.')) + '</div></footer></body></html>';
-  var filePrefix = type === 'invoice' ? 'Invoice-' : (type === 'receipt' ? 'Receipt-' : 'Quotation-');
-  return HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName('ProEase-' + filePrefix + id + '.pdf');
-}
-
 function sheetObjects_(tabName, limit) {
   var sheet = ss_().getSheetByName(tabName);
   if (!sheet || sheet.getLastRow() < 2) return [];
