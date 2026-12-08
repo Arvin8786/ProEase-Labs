@@ -49,6 +49,8 @@ function doGet(e) {
 
 function doPost(e) {
   var incoming = parseBody_(e);
+  if (isPayAction_(incoming.action)) return payAction_(incoming);
+  if (!incoming.action && incoming.billcode) return toyyibCallback_(incoming);
   if (incoming.action === 'adminLogin') return adminLogin_(incoming);
   if (incoming.action === 'workerLogin') return workerLogin_(incoming);
   if (incoming.action && incoming.action.indexOf('admin') === 0) {
@@ -194,7 +196,7 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail'].indexOf(action) !== -1;
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment'].indexOf(action) !== -1;
 }
 
 function workerLogin_(body) {
@@ -276,6 +278,9 @@ function adminAction_(body) {
   }
   if (body.action === 'adminQuoteDocument') return quoteDocument_(String(body.quoteId || ''), String(body.documentType || 'quotation'), body.receipt || {});
   if (body.action === 'adminQuoteEmail') return emailQuote_(String(body.quoteId || ''), String(body.documentType || 'quotation'));
+  if (body.action === 'adminQuotePayLink') return adminPayLink_(String(body.quoteId || ''));
+  if (body.action === 'adminQuoteConfirmPayment') return adminConfirmPayment_(body);
+  if (body.action === 'adminQuoteRejectPayment') return adminRejectPayment_(body.quoteId);
   throw new Error('Unknown admin action.');
 }
 
@@ -434,6 +439,8 @@ function saveQuote_(input) {
         : String(existingQuote[key] || '') !== String(quote[key] || '');
       return before;
     });
+    if (changed && ['Accepted', 'Payment Submitted', 'Paid'].indexOf(String(existingQuote.Status)) !== -1) throw new Error('This quotation was accepted by the customer and can no longer be edited. Create a new quotation instead.');
+    PAY_COLUMNS_.forEach(function (c) { quote[c] = existingQuote[c] || ''; });
     quote.Created_At = existingQuote.Created_At || quote.Created_At;
     quote.Status = changed ? 'Draft' : (existingQuote.Status || 'Draft');
     quote.Sent_At = changed ? '' : (existingQuote.Sent_At || '');
@@ -460,7 +467,7 @@ function emailQuote_(quoteId, documentType) {
     MailApp.sendEmail({
       to: quote.Customer_Email,
       subject: (type === 'invoice' ? 'Invoice ' : 'Quotation ') + quote.Quote_ID + ' from ' + brand,
-      body: 'Hello ' + quote.Customer_Name + ',\n\nPlease find your ' + type + ' attached.\n\nRegards,\n' + brand,
+      body: 'Hello ' + quote.Customer_Name + ',\n\nPlease find your ' + type + ' attached.' + payLinkNote_(quote, type) + '\n\nRegards,\n' + brand,
       attachments: [pdf]
     });
   } catch (err) {
@@ -468,7 +475,8 @@ function emailQuote_(quoteId, documentType) {
     if (/authori[sz]|permission|scope/i.test(reason)) throw new Error('Email sending needs authorisation. In the Google Sheet, run ProEase CMS → Authorize quotation email, then try again.');
     throw new Error('Email could not be sent: ' + reason);
   }
-  updateQuoteFields_(quoteId, { Status: type === 'invoice' ? 'Invoiced' : 'Emailed', Sent_At: new Date() });
+  if (quote.Accepted_At) updateQuoteFields_(quoteId, { Sent_At: new Date() });
+  else updateQuoteFields_(quoteId, { Status: type === 'invoice' ? 'Invoiced' : 'Emailed', Sent_At: new Date() });
   return { ok: true, message: (type === 'invoice' ? 'Invoice' : 'Quotation') + ' emailed to ' + quote.Customer_Email + '.' };
 }
 
@@ -492,6 +500,12 @@ var PROEASE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAA
 
 function documentLogoDataUri_() { return PROEASE_LOGO_DATA_URI; }
 
+/** Text appended to quotation emails so the customer can accept online. */
+function payLinkNote_(quote, type) {
+  if (type !== 'quotation') return '';
+  try { return '\n\nReview and accept this quotation online (then get your invoice and pay):\n' + adminPayLink_(quote.Quote_ID).link; } catch (ignore) { return ''; }
+}
+
 function quotePdf_(quote, documentType, receiptInfo) {
   var company = getCms_(true).company || {};
   var logo = documentLogoDataUri_(company);
@@ -500,8 +514,8 @@ function quotePdf_(quote, documentType, receiptInfo) {
   try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
   var type = ['quotation', 'invoice', 'receipt'].indexOf(documentType) > -1 ? documentType : 'quotation';
   var title = type === 'invoice' ? 'INVOICE' : (type === 'receipt' ? 'PAYMENT RECEIPT' : 'QUOTATION');
-  var issued = new Date();
-  var id = type === 'invoice' ? 'INV-' + quote.Quote_ID : (type === 'receipt' ? 'RCT-' + quote.Quote_ID + '-' + Utilities.getUuid().slice(0, 6).toUpperCase() : quote.Quote_ID);
+  var issued = (type !== 'quotation' && asDate_(quote.Accepted_At)) || new Date();
+  var id = type === 'invoice' ? 'INV-' + quote.Quote_ID : (type === 'receipt' ? (receiptInfo && receiptInfo.receiptNo ? receiptInfo.receiptNo : 'RCT-' + quote.Quote_ID + '-' + Utilities.getUuid().slice(0, 6).toUpperCase()) : quote.Quote_ID);
   var currency = String(quote.Currency || 'MYR').toUpperCase();
   var money = function (n) {
     var value = Number(n || 0);
@@ -532,7 +546,7 @@ function quotePdf_(quote, documentType, receiptInfo) {
     '</style></head><body><header class="header"><div class="brand-lockup">' + logoHtml + '<div><div class="brand">' + escHtml_(brandName) + '</div><div class="tagline">Practical business software</div>' + (contact ? '<div class="contact">' + contact + '</div>' : '') + '</div></div><div class="doc"><div class="doc-kicker">' + documentLabel + '</div><h1>' + title + '</h1><div class="doc-id">' + escHtml_(id) + '</div><div class="doc-date">Issued ' + escHtml_(formatDate_(issued)) + '</div></div></header>' +
     '<section class="parties"><div class="party"><span class="party-label">' + (type === 'receipt' ? 'Received from' : 'Prepared for') + '</span><strong>' + escHtml_(quote.Customer_Name || '') + '</strong>' + (quote.Customer_Company ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Company) + '</span>' : '') + (quote.Customer_Email ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Email) + '</span>' : '') + (quote.Customer_Phone ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Phone) + '</span>' : '') + '</div><div class="meta">' + details + '</div></section>' +
     '<div class="reference"><span>' + (type === 'quotation' ? 'Quotation reference' : 'Original quotation') + '</span><strong>' + escHtml_(quote.Quote_ID) + '</strong></div><table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit charge</th><th class="num">Amount</th></tr></thead><tbody>' + tableRows + '</tbody></table>' +
-    '<div class="totals">' + paymentTotals + '</div>' + (type === 'receipt' ? '<div class="receipt-stamp">PAYMENT RECORDED</div>' : '') + notes +
+    '<div class="totals">' + paymentTotals + '</div>' + (type === 'invoice' ? invoicePaymentBlock_(quote) : '') + (type === 'receipt' ? '<div class="receipt-stamp">PAYMENT RECORDED</div>' : '') + notes +
     '<footer class="footer"><div class="footer-row"><strong>' + escHtml_(brandName) + '</strong><span>' + escHtml_(company.location || '') + '</span></div><div class="footer-note">' + (type === 'quotation' ? 'This proposal is valid until the expiry date above and subject to written acceptance.' : (type === 'invoice' ? 'Please arrange payment by the due date shown above. Contact us if you have any questions.' : 'This document confirms the payment recorded above. Please retain it for your records.')) + '</div></footer></body></html>';
   var filePrefix = type === 'invoice' ? 'Invoice-' : (type === 'receipt' ? 'Receipt-' : 'Quotation-');
   return HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName('ProEase-' + filePrefix + id + '.pdf');
@@ -795,6 +809,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Set / rotate admin password', 'configureAdminPassword')
     .addItem('Authorize quotation email', 'authorizeQuotationEmail')
+    .addItem('Payments setup (DuitNow / ToyyibPay)', 'paymentsSetup')
     .addToUi();
 }
 

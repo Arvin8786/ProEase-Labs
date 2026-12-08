@@ -36,3 +36,28 @@ The project is a static site with the repository root as its publish directory a
 
 ## Branding
 Logo and banner artwork live in `assets/img/` (`logo-mark.png`, `logo-full.jpg`, `hero-art.jpg`, `og-image.jpg`, `favicon.png`). Theme colours are the CSS variables at the end of `assets/css/app.css` (navy `--navy-*`, cyan `--cyan`, blue `--blue`).
+
+## Quotation acceptance, invoice, payment and receipt (`payment.html`)
+
+Customer journey, driven by a private link per quotation (`payment.html?q=<Quote_ID>&t=<token>`):
+
+1. Customer opens the link from the quotation email / WhatsApp message and reviews the quote.
+2. They type their name and accept. The quotation locks (it can no longer be edited) and an **invoice PDF** downloads and is emailed. The invoice carries your **DuitNow QR**.
+3. They pay by **DuitNow QR** (scan the on-screen or PDF QR, then press "I have paid" with their bank reference) or by **FPX via ToyyibPay**.
+4. Once payment is verified, a **receipt PDF** is generated, shown on the page and emailed.
+
+Verification, honestly:
+
+- **FPX (ToyyibPay)** is verified automatically. The server asks ToyyibPay whether the bill was paid; the browser redirect and the callback are only triggers, never trusted.
+- **DuitNow QR** is a static QR. Banks do not notify us, so the claim goes to *Pending verification*, you get an email, check your bank statement, then press **Confirm payment** on the quotation in the admin console. That issues the receipt.
+
+### One-time setup
+
+1. Add the files in `apps-script/` (`Payments.gs`, updated `Code.gs` and `Seed.gs`) to your Apps Script project. Run **ProEase CMS → Set up / repair tabs** (adds the new Quotations columns).
+2. Run **ProEase CMS → Payments setup**. It adds rows to `Company_Profile` and asks for your ToyyibPay secret key and category code (stored in Script Properties, never in the sheet or repo).
+3. In `Company_Profile` fill `duitnow_payee` (and optionally `duitnow_id`). Keep `toyyibpay_sandbox` = TRUE and test with a sandbox account at dev.toyyibpay.com before switching it to FALSE and `toyyibpay_enabled` to TRUE.
+4. Save your DuitNow QR image as `assets/img/duitnow-qr.png` (PNG or JPG) and commit it. Or put a full URL in `duitnow_qr_url`.
+5. **Deploy → Manage deployments → Edit → New version** so the callback and new actions go live. Authorise email again if asked.
+6. In the admin console use **Copy payment link**, or just send the quotation: the email and WhatsApp text now include the link.
+
+Run `node tools/test_payments.js` to execute the Apps Script payment logic against mocks.
