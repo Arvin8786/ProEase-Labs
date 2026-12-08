@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#04122e">
+  <title>Your quotation — ProEase Labs</title>
+  <link rel="icon" type="image/png" href="./assets/img/favicon.png">
+  <link rel="stylesheet" href="./assets/css/pay.css">
+</head>
+<body>
+  <header class="pay-top">
+    <div class="pay-wrap pay-top-in">
+      <a class="pay-brand" href="./" aria-label="ProEase Labs home"><img src="./assets/img/logo-mark.png" alt="" width="36" height="36"><span id="brand-name">ProEase Labs</span></a>
+      <span class="pay-secure" title="Your link is private to this quotation">Private link</span>
+    </div>
+  </header>
+
+  <main class="pay-wrap" id="main">
+    <ol class="steps" id="steps" aria-label="Progress" hidden>
+      <li data-step="accept"><span>1</span>Accept</li>
+      <li data-step="invoice"><span>2</span>Invoice</li>
+      <li data-step="pay"><span>3</span>Pay</li>
+      <li data-step="receipt"><span>4</span>Receipt</li>
+    </ol>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <section id="loading" class="card center"><div class="spinner" aria-hidden="true"></div><p>Loading your quotation…</p></section>
+
+    <section id="message" class="card center" hidden>
+      <h1 id="message-title"></h1><p id="message-text" class="muted"></p>
+      <p class="actions"><a class="btn primary" id="message-email" href="#" hidden>Request a new quotation</a> <a class="btn ghost" id="message-wa" href="#" target="_blank" rel="noopener" hidden>WhatsApp us</a> <a class="btn ghost" id="message-contact" href="./#contact" hidden>Contact us</a></p>
+    </section>
+
+    <section id="quote" class="card" hidden>
+      <div class="card-head">
+        <div><span class="kicker">QUOTATION</span><h1 id="q-id"></h1></div>
+        <div class="status-pill" id="q-status"></div>
+      </div>
+      <p class="muted" id="q-for"></p>
+      <div class="table-wrap"><table class="lines"><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit</th><th class="num">Amount</th></tr></thead><tbody id="q-lines"></tbody></table></div>
+      <dl class="totals">
+        <div><dt>Subtotal</dt><dd id="q-sub"></dd></div>
+        <div id="q-disc-row"><dt id="q-disc-label">Discount</dt><dd id="q-disc"></dd></div>
+        <div class="grand"><dt>Total</dt><dd id="q-total"></dd></div>
+      </dl>
+      <p class="note" id="q-notes" hidden></p>
+      <p class="muted small" id="q-valid"></p>
+    </section>
+
+    <section id="accept" class="card" hidden>
+      <h2>Accept this quotation</h2>
+      <p class="muted">Accepting confirms you agree to the scope and total above. We will issue your invoice straight away.</p>
+      <form id="accept-form" novalidate>
+        <label for="accept-name">Your full name</label>
+        <input id="accept-name" name="name" autocomplete="name" maxlength="120" required>
+        <label class="check"><input id="accept-agree" type="checkbox"><span>I accept this quotation on behalf of the customer named above.</span></label>
+        <button class="btn primary" id="accept-btn" type="submit">Accept &amp; get invoice</button>
+      </form>
+    </section>
+
+    <section id="invoice" class="card" hidden>
+      <h2>Invoice</h2>
+      <p class="muted" id="invoice-text">Your invoice is ready.</p>
+      <button class="btn ghost" id="invoice-btn" type="button">Download invoice (PDF)</button>
+    </section>
+
+    <section id="pay" class="card" hidden>
+      <h2>Pay <span id="pay-amount"></span></h2>
+      <div class="tabs" role="tablist" id="pay-tabs">
+        <button role="tab" id="tab-duitnow" aria-controls="panel-duitnow" aria-selected="true" type="button">DuitNow QR</button>
+        <button role="tab" id="tab-fpx" aria-controls="panel-fpx" aria-selected="false" type="button" hidden>Online banking (FPX)</button>
+      </div>
+
+      <div id="panel-duitnow" role="tabpanel" aria-labelledby="tab-duitnow">
+        <div class="qr-grid">
+          <div class="qr-box"><img id="qr-img" alt="DuitNow QR code to pay ProEase Labs" width="240" height="240"><p class="small muted" id="qr-missing" hidden>The QR code is not available right now. Please use another method or contact us.</p></div>
+          <ol class="how">
+            <li>Open your banking or e-wallet app and scan the QR.</li>
+            <li>Enter exactly <strong id="how-amount"></strong>.</li>
+            <li>Use <strong id="how-ref"></strong> as the payment reference / note.</li>
+            <li>Come back here and tell us you have paid.</li>
+          </ol>
+        </div>
+        <p class="small muted" id="payee-line" hidden></p>
+        <form id="claim-form" novalidate>
+          <label for="claim-ref">Transaction reference from your banking app</label>
+          <input id="claim-ref" maxlength="80" autocomplete="off" placeholder="e.g. the reference number on your payment slip" required>
+          <label for="claim-payer">Name on the paying account <span class="muted">(optional)</span></label>
+          <input id="claim-payer" maxlength="120" autocomplete="off">
+          <button class="btn primary" id="claim-btn" type="submit">I have paid</button>
+        </form>
+        <p class="small muted">DuitNow payments are confirmed by our team against our bank statement. This usually takes a short while during working hours; your receipt appears here and is emailed once confirmed.</p>
+      </div>
+
+      <div id="panel-fpx" role="tabpanel" aria-labelledby="tab-fpx" hidden>
+        <p>Pay securely with your online banking through ToyyibPay. You will return to this page afterwards and your receipt is issued automatically once the payment is confirmed.</p>
+        <button class="btn primary" id="fpx-btn" type="button">Pay with FPX</button>
+      </div>
+    </section>
+
+    <section id="pending" class="card" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <h2>Payment submitted</h2>
+      <p class="muted" id="pending-text">We are verifying your payment. You can leave this page open, we will show your receipt here as soon as it is confirmed.</p>
+      <p class="small muted">Reference: <strong id="pending-ref"></strong></p>
+    </section>
+
+    <section id="receipt" class="card success" hidden>
+      <h2>Payment received — thank you</h2>
+      <p class="muted" id="receipt-text"></p>
+      <button class="btn primary" id="receipt-btn" type="button">Download receipt (PDF)</button>
+    </section>
+
+    <p class="foot small muted" id="foot"></p>
+  </main>
+
+  <script src="./assets/js/config.js"></script>
+  <script src="./assets/js/pay.js"></script>
+</body>
+</html>

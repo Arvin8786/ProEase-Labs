@@ -420,6 +420,11 @@
     document.getElementById('discount-total').textContent = '− ' + fmt(discount);
     document.getElementById('grand-total').textContent = fmt(Math.max(0, subtotal - discount));
   }
+  function todayStr() { return new Date(new Date().getTime() + 8 * 3600000).toISOString().slice(0, 10); }
+  function localDate(value) { var d = new Date(value); return isNaN(d.getTime()) ? '' : new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10); }
+  function addDays(ymd, days) { return new Date(new Date(ymd + 'T12:00:00Z').getTime() + days * 86400000).toISOString().slice(0, 10); }
+  function syncValidUntilFromDays() { var n = Math.max(1, Math.min(365, Number(document.getElementById('validity-days').value) || 14)); document.getElementById('valid-until').value = addDays(todayStr(), n); }
+  function syncDaysFromValidUntil() { var v = document.getElementById('valid-until').value; if (!v) return; var n = Math.round((new Date(v + 'T12:00:00Z') - new Date(todayStr() + 'T12:00:00Z')) / 86400000); document.getElementById('validity-days').value = Math.max(1, Math.min(365, n)); }
   function startQuote(request) {
     document.getElementById('request-reference').value = request.Reference || '';
     document.getElementById('customer-name').value = request.Name || '';
@@ -428,6 +433,7 @@
     document.getElementById('customer-phone').value = request.Phone_WhatsApp || '';
     document.getElementById('quote-context').textContent = 'From request ' + (request.Reference || '—') + (request.Selected_Product ? ' · ' + request.Selected_Product : '');
     state.quoteId = '';
+    document.getElementById('validity-days').value = 14; syncValidUntilFromDays();
     document.getElementById('quote-id').textContent = 'NEW DRAFT';
     setQuoteButtons(false);
     state.lines = [];
@@ -459,6 +465,7 @@
       discountValue: document.getElementById('discount-value').value,
       discountReason: document.getElementById('discount-reason').value.trim(),
       validityDays: document.getElementById('validity-days').value,
+      validUntil: document.getElementById('valid-until').value,
       notes: document.getElementById('quote-notes').value.trim()
     };
   }
@@ -472,7 +479,7 @@
     });
   }
   function setQuoteButtons(enabled) {
-    ['view-quote', 'download-pdf', 'download-invoice', 'create-receipt', 'send-email', 'share-whatsapp'].forEach(function (id) {
+    ['view-quote', 'download-pdf', 'download-invoice', 'create-receipt', 'send-email', 'share-whatsapp', 'copy-pay-link'].forEach(function (id) {
       document.getElementById(id).disabled = !enabled || (state.adminVersion < 2 && (id === 'download-invoice' || id === 'create-receipt'));
     });
   }
@@ -489,6 +496,14 @@
       var view = document.createElement('button'); view.type = 'button'; view.textContent = 'View'; view.addEventListener('click', function () { viewSavedQuote(q); });
       var open = document.createElement('button'); open.type = 'button'; open.textContent = 'Open / edit'; open.addEventListener('click', function () { openQuote(q); });
       actions.appendChild(amount); actions.appendChild(view); actions.appendChild(open);
+      var link = document.createElement('button'); link.type = 'button'; link.textContent = 'Pay link'; link.addEventListener('click', function () { copyPayLink(q.Quote_ID); }); actions.appendChild(link);
+      if (q.Payment_Status === 'Pending Verification') {
+        var confirmBtn = document.createElement('button'); confirmBtn.type = 'button'; confirmBtn.textContent = 'Confirm payment';
+        confirmBtn.addEventListener('click', function () { confirmPayment(q); });
+        var rejectBtn = document.createElement('button'); rejectBtn.type = 'button'; rejectBtn.textContent = 'Reject';
+        rejectBtn.addEventListener('click', function () { rejectPayment(q); });
+        actions.appendChild(confirmBtn); actions.appendChild(rejectBtn);
+      }
       row.appendChild(label); row.appendChild(actions); wrap.appendChild(row);
     });
   }
@@ -508,6 +523,7 @@
     document.getElementById('discount-value').value = quote.Discount_Value || 0;
     document.getElementById('discount-reason').value = quote.Discount_Reason || '';
     document.getElementById('validity-days').value = quote.Validity_Days || 14;
+    document.getElementById('valid-until').value = /^\d{4}-\d{2}-\d{2}$/.test(String(quote.Valid_Until || '').replace(/^'/, '')) ? String(quote.Valid_Until).replace(/^'/, '') : addDays(localDate(quote.Created_At) || todayStr(), Number(quote.Validity_Days) || 14);
     document.getElementById('quote-notes').value = quote.Notes || '';
     setQuoteButtons(true); renderLines();
     document.getElementById('quote-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -550,6 +566,27 @@
       .then(function (result) { showMessage(result.message, 'success'); loadData(); })
       .catch(function (err) { showMessage(err.message, 'error'); });
   }
+  function copyPayLink(quoteId) {
+    return post('adminQuotePayLink', { quoteId: quoteId }).then(function (r) {
+      var done = function () { showMessage('Payment link copied. Send it to the customer with the quotation.', 'success'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(r.link).then(done, function () { window.prompt('Copy this payment link:', r.link); });
+      window.prompt('Copy this payment link:', r.link);
+      return r;
+    }).catch(function (err) { showMessage(err.message, 'error'); });
+  }
+  function confirmPayment(q) {
+    var ref = window.prompt('Confirm you have seen ' + fmt(q.Total) + ' from ' + (q.Customer_Name || 'the customer') + ' in your bank statement.\nCustomer reference: ' + (q.Payment_Ref || '-') + '\n\nEnter your bank statement reference (optional) and press OK to confirm and issue the receipt:', '');
+    if (ref === null) return;
+    post('adminQuoteConfirmPayment', { quoteId: q.Quote_ID, method: 'DuitNow QR', reference: ref.trim() })
+      .then(function (r) { showMessage(r.message, 'success'); loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  }
+  function rejectPayment(q) {
+    if (!window.confirm('Reject this payment claim for ' + q.Quote_ID + '? The customer will be able to submit it again.')) return;
+    post('adminQuoteRejectPayment', { quoteId: q.Quote_ID })
+      .then(function (r) { showMessage(r.message, 'success'); loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  }
   function normalizeWhatsAppNumber(value) {
     var digits = String(value || '').replace(/\D/g, '');
     if (digits.indexOf('00') === 0) digits = digits.slice(2);
@@ -563,9 +600,10 @@
     if (!phone) { showMessage('Enter a valid customer WhatsApp number with country code. Malaysian numbers starting with 0 are converted automatically.', 'error'); document.getElementById('customer-phone').focus(); return; }
     var waTab = window.open('about:blank', '_blank');
     if (!waTab) { showMessage('Allow pop-ups for this admin site, then try sharing again.', 'error'); return; }
-    saveDraft().then(getPdf).then(function (pdfResult) {
+    saveDraft().then(function () { return Promise.all([getPdf(), post('adminQuotePayLink', { quoteId: state.quoteId }).catch(function () { return null; })]); }).then(function (results) {
+      var pdfResult = results[0], payLink = results[1] && results[1].link;
       var file = fileFromPdf(pdfResult);
-      var text = 'Hi' + (customerName ? ' ' + customerName : '') + ', please find quotation ' + state.quoteId + ' from ProEase Labs. Total: ' + document.getElementById('grand-total').textContent + '. I will attach the quotation PDF here.';
+      var text = 'Hi' + (customerName ? ' ' + customerName : '') + ', please find quotation ' + state.quoteId + ' from ProEase Labs. Total: ' + document.getElementById('grand-total').textContent + '. I will attach the quotation PDF here.' + (payLink ? ' Accept it, get your invoice and pay online here: ' + payLink : '');
       downloadFile(file);
       waTab.location = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(text);
       showMessage('WhatsApp opened to ' + phone + '. Attach the downloaded quotation PDF in that chat before sending.', 'success');
@@ -755,7 +793,11 @@
       showMessage('Receipt PDF generated.', 'success');
     }).catch(function (err) { showMessage(err.message, 'error'); });
   });
+  document.getElementById('validity-days').addEventListener('change', syncValidUntilFromDays);
+  document.getElementById('valid-until').addEventListener('change', syncDaysFromValidUntil);
+  document.getElementById('valid-until').min = todayStr(); syncValidUntilFromDays();
   document.getElementById('send-email').addEventListener('click', sendEmail);
+  document.getElementById('copy-pay-link').addEventListener('click', function () { copyPayLink(state.quoteId); });
   document.getElementById('share-whatsapp').addEventListener('click', shareWhatsApp);
   document.getElementById('close-pdf-dialog').addEventListener('click', function () { document.getElementById('pdf-dialog').close(); });
   document.getElementById('pdf-dialog').addEventListener('close', function () {

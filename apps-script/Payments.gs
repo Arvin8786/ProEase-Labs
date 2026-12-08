@@ -1,0 +1,506 @@
+/**
+ * ProEase Labs - Quote acceptance, invoice, payment and receipt flow
+ * -------------------------------------------------------------------
+ * Paste next to Code.gs / Seed.gs. Public actions (no admin login) are protected
+ * by a per-quote signed token, so a link only works for the quote it was made for:
+ *
+ *   payment.html?q=<Quote_ID>&t=<token>
+ *
+ * Flow:  Quotation link -> customer accepts -> invoice PDF (with DuitNow QR)
+ *        -> pays by DuitNow QR (owner verifies) or ToyyibPay FPX (verified by API)
+ *        -> receipt PDF.
+ *
+ * Secrets (ToyyibPay secret key, category code, signing secret) live only in
+ * Script Properties. Run  ProEase CMS > Payments setup  once.
+ */
+
+var PAY_OPEN_STATUSES_ = ['', 'Draft', 'Emailed', 'Sent', 'Invoiced', 'Quoted'];
+var TOYYIB_LIVE_ = 'https://toyyibpay.com';
+var TOYYIB_SANDBOX_ = 'https://dev.toyyibpay.com';
+
+/* ---------------------------- public router ---------------------------- */
+
+var PAY_ACTIONS_ = ['payView', 'payAccept', 'payInvoice', 'payDuitnowClaim', 'payToyyibCreate', 'payRefresh', 'payReceipt'];
+
+function isPayAction_(action) { return PAY_ACTIONS_.indexOf(action) !== -1; }
+
+function payAction_(body) {
+  try {
+    var quoteId = cleanText_(body.q, 60);
+    var quote = authorisedQuote_(quoteId, body.t);
+    if (!quote) return json_({ ok: false, error: 'INVALID_LINK' });
+    var out;
+    switch (body.action) {
+      case 'payView': out = payView_(quote); break;
+      case 'payAccept': out = payAccept_(quote, body); break;
+      case 'payInvoice': out = payDocument_(quote, 'invoice'); break;
+      case 'payDuitnowClaim': out = payDuitnowClaim_(quote, body); break;
+      case 'payToyyibCreate': out = payToyyibCreate_(quote); break;
+      case 'payRefresh': out = payRefresh_(quote); break;
+      case 'payReceipt': out = payDocument_(quote, 'receipt'); break;
+    }
+    return json_(out);
+  } catch (err) {
+    var code = err && err.payCode;
+    return json_({ ok: false, error: code || 'PAY_FAILED', message: code ? String(err.message) : 'Something went wrong. Please try again or contact us.' });
+  }
+}
+
+function payError_(code, message) { var e = new Error(message); e.payCode = code; return e; }
+
+/* ------------------------------ tokens --------------------------------- */
+
+function paySecret_() {
+  var props = PropertiesService.getScriptProperties();
+  var secret = props.getProperty('PAY_SIGNING_SECRET');
+  if (!secret) {
+    secret = Utilities.getUuid() + Utilities.getUuid();
+    props.setProperty('PAY_SIGNING_SECRET', secret);
+  }
+  return secret;
+}
+
+function quoteToken_(quoteId) {
+  var sig = Utilities.computeHmacSha256Signature('pay|' + quoteId, paySecret_());
+  return Utilities.base64EncodeWebSafe(sig).replace(/=+$/, '').slice(0, 24);
+}
+
+function tokenOk_(quoteId, token) {
+  var expected = quoteToken_(quoteId), given = String(token || '');
+  if (given.length !== expected.length) return false;
+  var diff = 0;
+  for (var i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ given.charCodeAt(i);
+  return diff === 0;
+}
+
+function authorisedQuote_(quoteId, token) {
+  if (!quoteId || !tokenOk_(quoteId, token)) return null;
+  return loadQuote_(quoteId);
+}
+
+/* ------------------------------ settings ------------------------------- */
+
+function payCompany_() { return getCms_(true).company || {}; }
+
+function paySettings_() {
+  var company = payCompany_();
+  var props = PropertiesService.getScriptProperties();
+  var pageUrl = String(company.payment_page_url || '').trim();
+  var qrUrl = String(company.duitnow_qr_url || '').trim();
+  if (!qrUrl && pageUrl) qrUrl = pageUrl.replace(/[^\/]*(\?.*)?$/, '') + 'assets/img/duitnow-qr.png';
+  var secret = props.getProperty('TOYYIBPAY_SECRET') || '', category = props.getProperty('TOYYIBPAY_CATEGORY') || '';
+  return {
+    pageUrl: pageUrl,
+    brand: company.brand_name || 'ProEase Labs',
+    email: company.contact_email || '',
+    phone: company.contact_phone || '',
+    duitnowEnabled: String(company.duitnow_enabled || 'TRUE').toUpperCase() !== 'FALSE' && !!qrUrl,
+    qrUrl: qrUrl,
+    payee: company.duitnow_payee || company.brand_name || '',
+    duitnowId: company.duitnow_id || '',
+    toyyibEnabled: String(company.toyyibpay_enabled || 'FALSE').toUpperCase() === 'TRUE' && !!secret && !!category,
+    toyyibSandbox: String(company.toyyibpay_sandbox || 'FALSE').toUpperCase() === 'TRUE',
+    toyyibSecret: secret,
+    toyyibCategory: category
+  };
+}
+
+/** Menu: stores ToyyibPay secrets in Script Properties and seeds the public settings rows. */
+function paymentsSetup() {
+  var ui = SpreadsheetApp.getUi(), props = PropertiesService.getScriptProperties();
+  paySecret_();
+  var company = getOrCreateTab_(CONFIG.TAB_COMPANY, SEED.companyHeaders);
+  var existing = company.getLastRow() > 1 ? company.getRange(2, 1, company.getLastRow() - 1, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); }) : [];
+  [
+    ['payment_page_url', 'https://arvin8786.github.io/ProEase-Labs/payment.html', 'Public URL of payment.html. Quotation links are built from this.'],
+    ['duitnow_qr_url', '', 'Optional full URL of your DuitNow QR image. Blank = assets/img/duitnow-qr.png next to payment.html.'],
+    ['duitnow_payee', '', 'Name shown beside the DuitNow QR (must match what the payer sees in their banking app).'],
+    ['duitnow_id', '', 'Optional DuitNow ID / account number shown as text beside the QR.'],
+    ['duitnow_enabled', 'TRUE', 'TRUE or FALSE.'],
+    ['toyyibpay_enabled', 'FALSE', 'TRUE after you have saved your ToyyibPay keys (menu: Payments setup).'],
+    ['toyyibpay_sandbox', 'TRUE', 'TRUE = test with dev.toyyibpay.com. Change to FALSE only after a successful sandbox test.']
+  ].forEach(function (row) { if (existing.indexOf(row[0]) === -1) company.appendRow(row); });
+
+  var secret = ui.prompt('ToyyibPay secret key', 'Paste your ToyyibPay User Secret Key (leave empty to keep the current one).', ui.ButtonSet.OK_CANCEL);
+  if (secret.getSelectedButton() !== ui.Button.OK) return;
+  if (secret.getResponseText().trim()) props.setProperty('TOYYIBPAY_SECRET', secret.getResponseText().trim());
+  var cat = ui.prompt('ToyyibPay category code', 'Paste your ToyyibPay Category Code (leave empty to keep the current one).', ui.ButtonSet.OK_CANCEL);
+  if (cat.getSelectedButton() !== ui.Button.OK) return;
+  if (cat.getResponseText().trim()) props.setProperty('TOYYIBPAY_CATEGORY', cat.getResponseText().trim());
+  clearCache();
+  ui.alert('Payments setup saved. Fill the new rows in Company_Profile, then set toyyibpay_enabled to TRUE when ready. Redeploy the web app (New version) so the callback URL is live.');
+}
+
+/* ------------------------------ quote model ---------------------------- */
+
+var PAY_COLUMNS_ = ['Accepted_At', 'Accepted_By', 'Invoice_No', 'Payment_Method', 'Payment_Status', 'Payment_Ref', 'Amount_Paid', 'Paid_At', 'Receipt_No', 'Toyyib_BillCode'];
+
+function loadQuote_(quoteId) {
+  var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
+  var row = findRowByValue_(sheet, 'Quote_ID', quoteId);
+  if (!row) return null;
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var values = sheet.getRange(row, 1, 1, headers.length).getValues()[0];
+  var q = {};
+  headers.forEach(function (h, i) { if (h) q[h] = values[i]; });
+  PAY_COLUMNS_.forEach(function (c) { if (q[c] === undefined) q[c] = ''; });
+  return q;
+}
+
+function lineItems_(quote) {
+  try { return JSON.parse(quote.Line_Items_JSON || '[]'); } catch (e) { return []; }
+}
+
+function asDate_(v) {
+  if (v instanceof Date) return v;
+  var d = new Date(String(v || ''));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/** End of the "valid until" day (Malaysia time). Legacy quotes without a date fall back to created + validity days. */
+function quoteExpiry_(quote) {
+  var until = normYmd_(quote.Valid_Until instanceof Date ? ymdKL_(quote.Valid_Until) : quote.Valid_Until);
+  if (until) return new Date(until + 'T23:59:59+08:00');
+  var base = asDate_(quote.Created_At) || new Date();
+  return new Date(ymdKL_(new Date(base.getTime() + Math.max(1, Number(quote.Validity_Days) || 14) * 86400000)) + 'T23:59:59+08:00');
+}
+
+function quoteState_(quote) {
+  if (String(quote.Payment_Status) === 'Paid') return 'paid';
+  if (String(quote.Payment_Status) === 'Pending Verification') return 'pending';
+  if (quote.Accepted_At) return 'accepted';
+  if (new Date().getTime() > quoteExpiry_(quote).getTime()) return 'expired';
+  if (String(quote.Status) === 'Cancelled' || String(quote.Status) === 'Declined') return 'closed';
+  return 'open';
+}
+
+function amountDue_(quote) { return cents_(amountNumber_(quote.Total)); }
+
+function payView_(quote) {
+  var s = paySettings_(), state = quoteState_(quote);
+  var view = {
+    ok: true,
+    state: state,
+    brand: { name: s.brand, email: s.email, phone: s.phone },
+    quote: {
+      id: quote.Quote_ID,
+      customerName: quote.Customer_Name,
+      company: quote.Customer_Company,
+      currency: String(quote.Currency || 'MYR'),
+      lines: lineItems_(quote).map(function (l) { return { description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), amount: Number(l.amount) }; }),
+      subtotal: amountNumber_(quote.Subtotal),
+      discountAmount: amountNumber_(quote.Discount_Amount),
+      discountReason: quote.Discount_Reason || '',
+      total: amountDue_(quote),
+      notes: quote.Notes || '',
+      validityDays: Number(quote.Validity_Days) || 14,
+      expiresOn: Utilities.formatDate(quoteExpiry_(quote), 'Asia/Kuala_Lumpur', 'dd MMM yyyy'),
+      expired: state === 'expired'
+    },
+    invoiceNo: quote.Invoice_No || '',
+    acceptedAt: quote.Accepted_At ? formatDate_(asDate_(quote.Accepted_At)) : '',
+    payment: { method: quote.Payment_Method || '', status: quote.Payment_Status || '', reference: quote.Payment_Ref || '', paidAt: quote.Paid_At ? formatDate_(asDate_(quote.Paid_At)) : '', receiptNo: quote.Receipt_No || '' },
+    methods: {
+      duitnow: { enabled: s.duitnowEnabled, qrUrl: s.qrUrl, payee: s.payee, id: s.duitnowId },
+      toyyibpay: { enabled: s.toyyibEnabled, sandbox: s.toyyibSandbox }
+    }
+  };
+  return view;
+}
+
+/* ------------------------------ accept --------------------------------- */
+
+function payAccept_(quote, body) {
+  var name = cleanText_(body.name, 120);
+  if (name.length < 2) throw payError_('NAME_REQUIRED', 'Please type your full name to confirm acceptance.');
+  if (body.agree !== true) throw payError_('CONSENT_REQUIRED', 'Please tick the box to accept the quotation.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  var fresh = false;
+  try {
+    quote = loadQuote_(quote.Quote_ID);
+    var state = quoteState_(quote);
+    if (state === 'expired') throw payError_('EXPIRED', 'This quotation has expired. Please contact us for an updated quotation.');
+    if (state === 'closed') throw payError_('CLOSED', 'This quotation is no longer available. Please contact us.');
+    if (state === 'open') {
+      if (amountDue_(quote) <= 0) throw payError_('NO_AMOUNT', 'This quotation has no payable amount. Please contact us.');
+      updateQuoteFields_(quote.Quote_ID, {
+        Accepted_At: new Date().toISOString(),
+        Accepted_By: safeCell_(name),
+        Invoice_No: 'INV-' + quote.Quote_ID,
+        Status: 'Accepted'
+      });
+      fresh = true;
+    }
+  } finally { lock.releaseLock(); }
+  quote = loadQuote_(quote.Quote_ID);
+  if (fresh) {
+    payNotifyOwner_('Quotation accepted: ' + quote.Quote_ID, name + ' accepted ' + quote.Quote_ID + ' (' + payMoney_(quote, amountDue_(quote)) + '). An invoice is now available on their payment page.');
+    payEmailCustomer_(quote, 'invoice');
+  }
+  return payView_(quote);
+}
+
+/* ------------------------------ documents ------------------------------ */
+
+function payDocument_(quote, type) {
+  var state = quoteState_(quote);
+  if (type === 'invoice' && ['accepted', 'pending', 'paid'].indexOf(state) === -1) throw payError_('NOT_ACCEPTED', 'Accept the quotation first to get your invoice.');
+  if (type === 'receipt' && state !== 'paid') throw payError_('NOT_PAID', 'A receipt is available once payment has been verified.');
+  var pdf = quotePdf_(quote, type, type === 'receipt' ? receiptInfoFor_(quote) : { payment: true });
+  return { ok: true, filename: pdf.getName(), mimeType: 'application/pdf', base64: Utilities.base64Encode(pdf.getBytes()) };
+}
+
+function receiptInfoFor_(quote) {
+  return {
+    amount: amountNumber_(quote.Amount_Paid) || amountDue_(quote),
+    method: quote.Payment_Method || 'Other',
+    paymentDate: quote.Paid_At ? asDate_(quote.Paid_At) : new Date(),
+    reference: quote.Payment_Ref || '',
+    receiptNo: quote.Receipt_No || ('RCT-' + quote.Quote_ID)
+  };
+}
+
+/** HTML block for the invoice PDF: DuitNow QR image + payment instructions. */
+function invoicePaymentBlock_(quote) {
+  var s = paySettings_(), parts = [];
+  var link = s.pageUrl ? s.pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID) : '';
+  var amount = amountDue_(quote);
+  var cur = String(quote.Currency || 'MYR').toUpperCase() === 'MYR' ? 'RM ' : String(quote.Currency) + ' ';
+  var amountText = cur + amount.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (s.duitnowEnabled) {
+    var img = '';
+    try {
+      var res = UrlFetchApp.fetch(s.qrUrl, { muteHttpExceptions: true, followRedirects: true });
+      var type = String(res.getHeaders()['Content-Type'] || '').split(';')[0];
+      if (res.getResponseCode() === 200 && /^image\/(png|jpe?g)$/.test(type)) img = 'data:' + type + ';base64,' + Utilities.base64Encode(res.getContent());
+    } catch (ignore) {}
+    parts.push('<td style="width:150px;vertical-align:top;text-align:center">' +
+      (img ? '<img src="' + img + '" style="width:130px;height:130px" alt="DuitNow QR">' : '<div style="width:130px;height:130px;border:1px dashed #98a6b8;line-height:130px;font-size:8px;color:#718198">QR on payment page</div>') +
+      '<div style="font-size:8px;font-weight:bold;color:#102747;margin-top:4px">DuitNow QR</div></td>' +
+      '<td style="vertical-align:top;font-size:9px;line-height:1.6;color:#33465c"><div style="font-size:11px;font-weight:bold;color:#102747;margin-bottom:4px">Pay by DuitNow QR</div>' +
+      '1. Open any banking or e-wallet app and scan the QR.<br>2. Enter exactly <strong>' + escHtml_(amountText) + '</strong>.<br>3. Put <strong>' + escHtml_(quote.Invoice_No || ('INV-' + quote.Quote_ID)) + '</strong> as the payment reference.<br>' +
+      (s.payee ? 'Payee: <strong>' + escHtml_(s.payee) + '</strong><br>' : '') + (s.duitnowId ? 'DuitNow ID: <strong>' + escHtml_(s.duitnowId) + '</strong><br>' : '') +
+      '4. Tell us you have paid on the payment page so we can verify and issue your receipt.</td>');
+  }
+  var online = (s.toyyibEnabled && link) ? '<div style="margin-top:8px;font-size:9px;color:#33465c"><strong>Prefer online banking (FPX)?</strong> Pay securely through ToyyibPay from your payment page. Your receipt is issued automatically once payment is confirmed.</div>' : '';
+  var linkText = link ? '<div style="margin-top:6px;font-size:8px;color:#52667e;word-break:break-all">Payment page: ' + escHtml_(link) + '</div>' : '';
+  if (!parts.length && !online) return '';
+  return '<div style="margin-top:18px;padding:12px 14px;border:1px solid #cfe4ea;border-left:3px solid #0d91a2;border-radius:6px;background:#f5fafc">' +
+    (parts.length ? '<table style="width:100%;border-collapse:collapse"><tr>' + parts.join('') + '</tr></table>' : '') + online + linkText + '</div>';
+}
+
+/* ------------------------------ DuitNow -------------------------------- */
+
+function payDuitnowClaim_(quote, body) {
+  var ref = cleanText_(body.reference, 80);
+  var payer = cleanText_(body.payerName, 120);
+  if (ref.length < 3) throw payError_('REF_REQUIRED', 'Enter the transaction reference from your banking app so we can find your payment.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    quote = loadQuote_(quote.Quote_ID);
+    var state = quoteState_(quote);
+    if (state === 'paid') return payView_(quote);
+    if (state !== 'accepted' && state !== 'pending') throw payError_('NOT_ACCEPTED', 'Accept the quotation first.');
+    updateQuoteFields_(quote.Quote_ID, { Payment_Method: 'DuitNow QR', Payment_Status: 'Pending Verification', Payment_Ref: safeCell_(ref + (payer ? ' (' + payer + ')' : '')), Status: 'Payment Submitted' });
+  } finally { lock.releaseLock(); }
+  quote = loadQuote_(quote.Quote_ID);
+  payNotifyOwner_('Verify DuitNow payment: ' + quote.Quote_ID, quote.Customer_Name + ' says they paid ' + payMoney_(quote, amountDue_(quote)) + ' by DuitNow QR.\nReference they entered: ' + ref + (payer ? '\nPayer name: ' + payer : '') + '\n\nCheck your bank statement, then in the admin console open the quotation and choose "Confirm payment" (or "Reject" if you cannot find it).');
+  return payView_(quote);
+}
+
+/* ------------------------------ ToyyibPay ------------------------------ */
+
+function toyyibBase_(s) { return s.toyyibSandbox ? TOYYIB_SANDBOX_ : TOYYIB_LIVE_; }
+
+function payToyyibCreate_(quote) {
+  var s = paySettings_();
+  if (!s.toyyibEnabled) throw payError_('FPX_OFF', 'Online banking is not available right now. Please pay by DuitNow QR.');
+  if (!s.pageUrl) throw payError_('FPX_OFF', 'Online banking is not configured yet.');
+  var state = quoteState_(quote);
+  if (state === 'paid') return payView_(quote);
+  if (state !== 'accepted' && state !== 'pending') throw payError_('NOT_ACCEPTED', 'Accept the quotation first.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  var billCode;
+  try {
+    quote = loadQuote_(quote.Quote_ID);
+    billCode = String(quote.Toyyib_BillCode || '');
+    if (!billCode) {
+      var phone = String(quote.Customer_Phone || '').replace(/\D/g, '');
+      if (phone.indexOf('0') === 0) phone = '6' + phone;
+      var email = String(quote.Customer_Email || '');
+      var hasPayor = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && /^\d{9,15}$/.test(phone);
+      var returnUrl = s.pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID);
+      var payload = {
+        userSecretKey: s.toyyibSecret,
+        categoryCode: s.toyyibCategory,
+        billName: ('Invoice ' + quote.Quote_ID).replace(/[^A-Za-z0-9 _]/g, ' ').slice(0, 30),
+        billDescription: ('Payment for ' + quote.Quote_ID).slice(0, 100),
+        billPriceSetting: 1,
+        billPayorInfo: hasPayor ? 1 : 0,
+        billAmount: Math.round(amountDue_(quote) * 100),
+        billReturnUrl: returnUrl,
+        billCallbackUrl: ScriptApp.getService().getUrl(),
+        billExternalReferenceNo: quote.Quote_ID,
+        billTo: String(quote.Customer_Name || '').slice(0, 100),
+        billEmail: email,
+        billPhone: phone,
+        billSplitPayment: 0,
+        billPaymentChannel: 0,
+        billChargeToCustomer: ''
+      };
+      var res = UrlFetchApp.fetch(toyyibBase_(s) + '/index.php/api/createBill', { method: 'post', payload: payload, muteHttpExceptions: true });
+      var data;
+      try { data = JSON.parse(res.getContentText()); } catch (e) { data = null; }
+      billCode = data && data[0] && data[0].BillCode;
+      if (!billCode) {
+        console.error('ToyyibPay createBill failed: ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 300));
+        throw payError_('FPX_FAILED', 'Online banking could not be started. Please try again or pay by DuitNow QR.');
+      }
+      updateQuoteFields_(quote.Quote_ID, { Toyyib_BillCode: billCode, Payment_Method: 'FPX (ToyyibPay)' });
+    }
+  } finally { lock.releaseLock(); }
+  return { ok: true, url: toyyibBase_(s) + '/' + billCode };
+}
+
+/** Authoritative check: asks ToyyibPay itself whether the bill was paid. Never trusts browser or callback data. */
+function toyyibVerify_(quote) {
+  var s = paySettings_();
+  if (!quote.Toyyib_BillCode || !s.toyyibSecret) return null;
+  var res = UrlFetchApp.fetch(toyyibBase_(s) + '/index.php/api/getBillTransactions', { method: 'post', payload: { billCode: quote.Toyyib_BillCode, billpaymentStatus: 1 }, muteHttpExceptions: true });
+  var rows;
+  try { rows = JSON.parse(res.getContentText()); } catch (e) { return null; }
+  if (!Array.isArray(rows)) return null;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r.billpaymentStatus) !== '1') continue;
+    if (r.billExternalReferenceNo && String(r.billExternalReferenceNo) !== String(quote.Quote_ID)) continue;
+    var paid = amountNumber_(r.billpaymentAmount);
+    if (paid + 0.005 < amountDue_(quote)) continue;
+    return { amount: paid, reference: String(r.billpaymentInvoiceNo || quote.Toyyib_BillCode), date: r.billPaymentDate || r.billpaymentDate || '' };
+  }
+  return null;
+}
+
+function payRefresh_(quote) {
+  if (quoteState_(quote) !== 'paid' && quote.Toyyib_BillCode) {
+    var hit = toyyibVerify_(quote);
+    if (hit) markPaid_(quote.Quote_ID, { method: 'FPX (ToyyibPay)', amount: hit.amount, reference: hit.reference });
+    quote = loadQuote_(quote.Quote_ID);
+  }
+  return payView_(quote);
+}
+
+/** ToyyibPay server callback (form POST). Only used as a trigger; payment is re-verified with the API. */
+function toyyibCallback_(params) {
+  var billCode = cleanText_(params.billcode, 40);
+  if (!billCode) return json_({ ok: false });
+  var sheet = ss_().getSheetByName(CONFIG.TAB_QUOTES);
+  var row = sheet ? findRowByValue_(sheet, 'Toyyib_BillCode', billCode) : 0;
+  if (!row) return json_({ ok: false, error: 'UNKNOWN_BILL' });
+  var quote = loadQuote_(rowObject_(sheet, row).Quote_ID);
+  if (quote && quoteState_(quote) !== 'paid') {
+    var hit = toyyibVerify_(quote);
+    if (hit) markPaid_(quote.Quote_ID, { method: 'FPX (ToyyibPay)', amount: hit.amount, reference: hit.reference });
+  }
+  return json_({ ok: true });
+}
+
+/* ------------------------------ paid / receipt ------------------------- */
+
+/** Single place that turns a quote into "Paid". Idempotent and locked. */
+function markPaid_(quoteId, info) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  var quote, changed = false;
+  try {
+    quote = loadQuote_(quoteId);
+    if (!quote) throw new Error('Quotation not found.');
+    if (String(quote.Payment_Status) !== 'Paid') {
+      updateQuoteFields_(quoteId, {
+        Payment_Status: 'Paid',
+        Payment_Method: info.method || quote.Payment_Method || 'Other',
+        Payment_Ref: safeCell_(cleanText_(info.reference, 120) || String(quote.Payment_Ref || '')),
+        Amount_Paid: cents_(info.amount),
+        Paid_At: (info.paidAt || new Date()).toISOString ? (info.paidAt || new Date()).toISOString() : new Date().toISOString(),
+        Receipt_No: 'RCT-' + quoteId,
+        Invoice_No: quote.Invoice_No || ('INV-' + quoteId),
+        Status: 'Paid'
+      });
+      changed = true;
+    }
+  } finally { lock.releaseLock(); }
+  quote = loadQuote_(quoteId);
+  if (changed) {
+    if (quote.Request_Reference) setRequestStatus_(quote.Request_Reference, 'Won');
+    payNotifyOwner_('Payment received: ' + quote.Quote_ID, payMoney_(quote, amountNumber_(quote.Amount_Paid)) + ' via ' + quote.Payment_Method + ' from ' + quote.Customer_Name + '.\nReceipt ' + quote.Receipt_No + ' has been issued.');
+    payEmailCustomer_(quote, 'receipt');
+  }
+  return quote;
+}
+
+/* ------------------------------ admin ---------------------------------- */
+
+function adminPayLink_(quoteId) {
+  var s = paySettings_();
+  if (!s.pageUrl) throw new Error('Run ProEase CMS > Payments setup first (payment_page_url is missing).');
+  var quote = loadQuote_(quoteId);
+  if (!quote) throw new Error('Quotation not found. Save it first.');
+  var link = s.pageUrl + '?q=' + encodeURIComponent(quoteId) + '&t=' + quoteToken_(quoteId);
+  return { ok: true, link: link, state: quoteState_(quote) };
+}
+
+function adminConfirmPayment_(body) {
+  var quote = loadQuote_(String(body.quoteId || ''));
+  if (!quote) throw new Error('Quotation not found.');
+  if (String(quote.Payment_Status) === 'Paid') return { ok: true, message: 'Already marked as paid.' };
+  if (!quote.Accepted_At) throw new Error('The customer has not accepted this quotation yet.');
+  var amount = body.amount === '' || body.amount == null ? amountDue_(quote) : Number(body.amount);
+  if (!isFinite(amount) || amount <= 0) throw new Error('Enter the amount you received.');
+  if (amount + 0.005 < amountDue_(quote)) throw new Error('Amount received is less than the invoice total. Record the full payment, or issue a partial receipt from the document tools.');
+  markPaid_(quote.Quote_ID, { method: cleanText_(body.method, 40) || quote.Payment_Method || 'DuitNow QR', amount: amount, reference: cleanText_(body.reference, 120) });
+  return { ok: true, message: 'Payment confirmed and receipt emailed (if the customer has an email address).' };
+}
+
+function adminRejectPayment_(quoteId) {
+  var quote = loadQuote_(String(quoteId || ''));
+  if (!quote) throw new Error('Quotation not found.');
+  if (String(quote.Payment_Status) === 'Paid') throw new Error('This quotation is already paid.');
+  updateQuoteFields_(quote.Quote_ID, { Payment_Status: '', Payment_Ref: '', Status: 'Accepted' });
+  return { ok: true, message: 'Payment claim cleared. The customer can submit it again.' };
+}
+
+/* ------------------------------ email helpers -------------------------- */
+
+function payMoney_(quote, n) {
+  var cur = String(quote.Currency || 'MYR').toUpperCase();
+  return (cur === 'MYR' ? 'RM ' : cur + ' ') + Number(n || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function payOwnerEmail_() {
+  var company = payCompany_();
+  return CONFIG.NOTIFY_EMAIL || company.contact_email || '';
+}
+
+function payNotifyOwner_(subject, text) {
+  var to = payOwnerEmail_();
+  if (!to) return;
+  try { MailApp.sendEmail({ to: to, subject: '[ProEase Labs] ' + subject, body: text }); } catch (ignore) {}
+}
+
+function payEmailCustomer_(quote, type) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(quote.Customer_Email || ''))) return;
+  try {
+    var s = paySettings_();
+    var pdf = quotePdf_(quote, type, type === 'receipt' ? receiptInfoFor_(quote) : { payment: true });
+    var link = s.pageUrl ? '\n\nPayment page: ' + s.pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID) : '';
+    MailApp.sendEmail({
+      to: quote.Customer_Email,
+      subject: (type === 'receipt' ? 'Payment receipt ' : 'Invoice ') + quote.Quote_ID + ' from ' + s.brand,
+      body: 'Hello ' + quote.Customer_Name + ',\n\n' + (type === 'receipt' ? 'Thank you. We have received your payment. Your receipt is attached.' : 'Thank you for accepting our quotation. Your invoice is attached, with payment options.' + link) + '\n\nRegards,\n' + s.brand,
+      attachments: [pdf]
+    });
+  } catch (ignore) {}
+}

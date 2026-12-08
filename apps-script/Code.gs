@@ -49,6 +49,8 @@ function doGet(e) {
 
 function doPost(e) {
   var incoming = parseBody_(e);
+  if (isPayAction_(incoming.action)) return payAction_(incoming);
+  if (!incoming.action && incoming.billcode) return toyyibCallback_(incoming);
   if (incoming.action === 'adminLogin') return adminLogin_(incoming);
   if (incoming.action === 'workerLogin') return workerLogin_(incoming);
   if (incoming.action && incoming.action.indexOf('admin') === 0) {
@@ -194,7 +196,7 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail'].indexOf(action) !== -1;
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment'].indexOf(action) !== -1;
 }
 
 function workerLogin_(body) {
@@ -276,6 +278,9 @@ function adminAction_(body) {
   }
   if (body.action === 'adminQuoteDocument') return quoteDocument_(String(body.quoteId || ''), String(body.documentType || 'quotation'), body.receipt || {});
   if (body.action === 'adminQuoteEmail') return emailQuote_(String(body.quoteId || ''), String(body.documentType || 'quotation'));
+  if (body.action === 'adminQuotePayLink') return adminPayLink_(String(body.quoteId || ''));
+  if (body.action === 'adminQuoteConfirmPayment') return adminConfirmPayment_(body);
+  if (body.action === 'adminQuoteRejectPayment') return adminRejectPayment_(body.quoteId);
   throw new Error('Unknown admin action.');
 }
 
@@ -416,24 +421,36 @@ function saveQuote_(input) {
     Discount_Amount: discountAmount,
     Total: cents_(subtotal - discountAmount),
     Validity_Days: Math.floor(Math.max(1, Math.min(365, Number(input.validityDays) || 14))),
+    Valid_Until: '',
     Discount_Reason: cleanText_(input.discountReason, 300),
     Notes: cleanText_(input.notes, 3000),
     Status: 'Draft',
     Sent_At: ''
   };
   if (!quote.Customer_Name) throw new Error('Customer name is required.');
+  var today = ymdKL_(new Date());
+  var untilInput = /^\d{4}-\d{2}-\d{2}$/.test(String(input.validUntil || '')) ? String(input.validUntil) : addDaysYmd_(today, quote.Validity_Days);
+  if (isNaN(new Date(untilInput + 'T00:00:00+08:00').getTime())) throw new Error('Choose a valid "valid until" date.');
+  quote.Valid_Until = untilInput;
+  quote.Validity_Days = Math.max(1, Math.round((new Date(untilInput + 'T12:00:00+08:00') - new Date(today + 'T12:00:00+08:00')) / 86400000));
 
+  if (quote.Valid_Until < today && !findQuote_(id)) throw new Error('The "valid until" date cannot be in the past.');
   var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
   var rowNumber = findRowByValue_(sheet, 'Quote_ID', id);
   if (rowNumber) {
     var existingQuote = rowObject_(sheet, rowNumber);
-    var changedFields = ['Request_Reference', 'Customer_Name', 'Customer_Company', 'Customer_Email', 'Customer_Phone', 'Currency', 'Line_Items_JSON', 'Subtotal', 'Discount_Type', 'Discount_Value', 'Discount_Amount', 'Total', 'Validity_Days', 'Discount_Reason', 'Notes'];
+    var changedFields = ['Request_Reference', 'Customer_Name', 'Customer_Company', 'Customer_Email', 'Customer_Phone', 'Currency', 'Line_Items_JSON', 'Subtotal', 'Discount_Type', 'Discount_Value', 'Discount_Amount', 'Total', 'Valid_Until', 'Discount_Reason', 'Notes'];
     var changed = changedFields.some(function (key) {
+      if (key === 'Valid_Until') return normYmd_(existingQuote.Valid_Until) !== quote.Valid_Until;
       var before = key === 'Subtotal' || key === 'Discount_Value' || key === 'Discount_Amount' || key === 'Total' || key === 'Validity_Days'
         ? amountNumber_(existingQuote[key]) !== amountNumber_(quote[key])
         : String(existingQuote[key] || '') !== String(quote[key] || '');
       return before;
     });
+    if (changed && ['Accepted', 'Payment Submitted', 'Paid'].indexOf(String(existingQuote.Status)) !== -1) throw new Error('This quotation was accepted by the customer and can no longer be edited. Create a new quotation instead.');
+    PAY_COLUMNS_.forEach(function (c) { quote[c] = existingQuote[c] || ''; });
+    if (normYmd_(existingQuote.Valid_Until) === quote.Valid_Until) quote.Validity_Days = amountNumber_(existingQuote.Validity_Days) || quote.Validity_Days;
+    if (!existingQuote.Accepted_At && quote.Valid_Until < today) throw new Error('The "valid until" date has passed. Choose today or a later date so the customer can still accept it.');
     quote.Created_At = existingQuote.Created_At || quote.Created_At;
     quote.Status = changed ? 'Draft' : (existingQuote.Status || 'Draft');
     quote.Sent_At = changed ? '' : (existingQuote.Sent_At || '');
@@ -441,6 +458,7 @@ function saveQuote_(input) {
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
   var row = headers.map(function (header) {
     var value = quote.hasOwnProperty(header) ? quote[header] : '';
+    if (header === 'Valid_Until') return "'" + value;
     return value instanceof Date ? value : (typeof value === 'string' ? safeCell_(value) : value);
   });
   if (rowNumber) sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
@@ -460,7 +478,7 @@ function emailQuote_(quoteId, documentType) {
     MailApp.sendEmail({
       to: quote.Customer_Email,
       subject: (type === 'invoice' ? 'Invoice ' : 'Quotation ') + quote.Quote_ID + ' from ' + brand,
-      body: 'Hello ' + quote.Customer_Name + ',\n\nPlease find your ' + type + ' attached.\n\nRegards,\n' + brand,
+      body: 'Hello ' + quote.Customer_Name + ',\n\nPlease find your ' + type + ' attached.' + payLinkNote_(quote, type) + '\n\nRegards,\n' + brand,
       attachments: [pdf]
     });
   } catch (err) {
@@ -468,7 +486,8 @@ function emailQuote_(quoteId, documentType) {
     if (/authori[sz]|permission|scope/i.test(reason)) throw new Error('Email sending needs authorisation. In the Google Sheet, run ProEase CMS → Authorize quotation email, then try again.');
     throw new Error('Email could not be sent: ' + reason);
   }
-  updateQuoteFields_(quoteId, { Status: type === 'invoice' ? 'Invoiced' : 'Emailed', Sent_At: new Date() });
+  if (quote.Accepted_At) updateQuoteFields_(quoteId, { Sent_At: new Date() });
+  else updateQuoteFields_(quoteId, { Status: type === 'invoice' ? 'Invoiced' : 'Emailed', Sent_At: new Date() });
   return { ok: true, message: (type === 'invoice' ? 'Invoice' : 'Quotation') + ' emailed to ' + quote.Customer_Email + '.' };
 }
 
@@ -492,6 +511,12 @@ var PROEASE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAA
 
 function documentLogoDataUri_() { return PROEASE_LOGO_DATA_URI; }
 
+/** Text appended to quotation emails so the customer can accept online. */
+function payLinkNote_(quote, type) {
+  if (type !== 'quotation') return '';
+  try { return '\n\nReview and accept this quotation online (then get your invoice and pay):\n' + adminPayLink_(quote.Quote_ID).link; } catch (ignore) { return ''; }
+}
+
 function quotePdf_(quote, documentType, receiptInfo) {
   var company = getCms_(true).company || {};
   var logo = documentLogoDataUri_(company);
@@ -500,8 +525,8 @@ function quotePdf_(quote, documentType, receiptInfo) {
   try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
   var type = ['quotation', 'invoice', 'receipt'].indexOf(documentType) > -1 ? documentType : 'quotation';
   var title = type === 'invoice' ? 'INVOICE' : (type === 'receipt' ? 'PAYMENT RECEIPT' : 'QUOTATION');
-  var issued = new Date();
-  var id = type === 'invoice' ? 'INV-' + quote.Quote_ID : (type === 'receipt' ? 'RCT-' + quote.Quote_ID + '-' + Utilities.getUuid().slice(0, 6).toUpperCase() : quote.Quote_ID);
+  var issued = (type !== 'quotation' && asDate_(quote.Accepted_At)) || new Date();
+  var id = type === 'invoice' ? 'INV-' + quote.Quote_ID : (type === 'receipt' ? (receiptInfo && receiptInfo.receiptNo ? receiptInfo.receiptNo : 'RCT-' + quote.Quote_ID + '-' + Utilities.getUuid().slice(0, 6).toUpperCase()) : quote.Quote_ID);
   var currency = String(quote.Currency || 'MYR').toUpperCase();
   var money = function (n) {
     var value = Number(n || 0);
@@ -515,7 +540,7 @@ function quotePdf_(quote, documentType, receiptInfo) {
   var receiptAmount = Number(receipt.amount || 0);
   var contact = [company.contact_email, company.contact_phone, company.location].filter(Boolean).map(escHtml_).join(' &nbsp;·&nbsp; ');
   var details = type === 'quotation'
-    ? '<div class="meta-row"><span>Valid for</span><strong>' + Number(quote.Validity_Days || 14) + ' days</strong></div><div class="meta-row"><span>Expiry date</span><strong>' + escHtml_(formatDate_(new Date(issued.getTime() + Number(quote.Validity_Days || 14) * 86400000))) + '</strong></div>'
+    ? '<div class="meta-row"><span>Valid until</span><strong>' + escHtml_(formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000))) + '</strong></div>'
     : (type === 'invoice'
       ? '<div class="meta-row"><span>Status</span><strong>Payment due</strong></div><div class="meta-row"><span>Due date</span><strong>' + escHtml_(formatDate_(new Date(issued.getTime() + Number(quote.Validity_Days || 14) * 86400000))) + '</strong></div>'
       : '<div class="meta-row"><span>Payment date</span><strong>' + escHtml_(formatDate_(receipt.paymentDate || issued)) + '</strong></div><div class="meta-row"><span>Payment method</span><strong>' + escHtml_(receipt.method || 'Other') + '</strong></div>' + (receipt.reference ? '<div class="meta-row"><span>Payment reference</span><strong>' + escHtml_(receipt.reference) + '</strong></div>' : ''));
@@ -532,7 +557,7 @@ function quotePdf_(quote, documentType, receiptInfo) {
     '</style></head><body><header class="header"><div class="brand-lockup">' + logoHtml + '<div><div class="brand">' + escHtml_(brandName) + '</div><div class="tagline">Practical business software</div>' + (contact ? '<div class="contact">' + contact + '</div>' : '') + '</div></div><div class="doc"><div class="doc-kicker">' + documentLabel + '</div><h1>' + title + '</h1><div class="doc-id">' + escHtml_(id) + '</div><div class="doc-date">Issued ' + escHtml_(formatDate_(issued)) + '</div></div></header>' +
     '<section class="parties"><div class="party"><span class="party-label">' + (type === 'receipt' ? 'Received from' : 'Prepared for') + '</span><strong>' + escHtml_(quote.Customer_Name || '') + '</strong>' + (quote.Customer_Company ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Company) + '</span>' : '') + (quote.Customer_Email ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Email) + '</span>' : '') + (quote.Customer_Phone ? '<br><span class="party-detail">' + escHtml_(quote.Customer_Phone) + '</span>' : '') + '</div><div class="meta">' + details + '</div></section>' +
     '<div class="reference"><span>' + (type === 'quotation' ? 'Quotation reference' : 'Original quotation') + '</span><strong>' + escHtml_(quote.Quote_ID) + '</strong></div><table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit charge</th><th class="num">Amount</th></tr></thead><tbody>' + tableRows + '</tbody></table>' +
-    '<div class="totals">' + paymentTotals + '</div>' + (type === 'receipt' ? '<div class="receipt-stamp">PAYMENT RECORDED</div>' : '') + notes +
+    '<div class="totals">' + paymentTotals + '</div>' + (type === 'invoice' ? invoicePaymentBlock_(quote) : '') + (type === 'receipt' ? '<div class="receipt-stamp">PAYMENT RECORDED</div>' : '') + notes +
     '<footer class="footer"><div class="footer-row"><strong>' + escHtml_(brandName) + '</strong><span>' + escHtml_(company.location || '') + '</span></div><div class="footer-note">' + (type === 'quotation' ? 'This proposal is valid until the expiry date above and subject to written acceptance.' : (type === 'invoice' ? 'Please arrange payment by the due date shown above. Contact us if you have any questions.' : 'This document confirms the payment recorded above. Please retain it for your records.')) + '</div></footer></body></html>';
   var filePrefix = type === 'invoice' ? 'Invoice-' : (type === 'receipt' ? 'Receipt-' : 'Quotation-');
   return HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName('ProEase-' + filePrefix + id + '.pdf');
@@ -694,6 +719,15 @@ function sessionCacheKey_(token, salt, version) {
   return 'admin_session_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + version + '|' + token, Utilities.Charset.UTF_8));
 }
 
+function normYmd_(v) {
+  var t = String(v || '').replace(/^'/, '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  var d = new Date(t);
+  return isNaN(d.getTime()) ? '' : ymdKL_(d);
+}
+function ymdKL_(d) { return Utilities.formatDate(d, 'Asia/Kuala_Lumpur', 'yyyy-MM-dd'); }
+function addDaysYmd_(ymd, days) { return ymdKL_(new Date(new Date(ymd + 'T12:00:00+08:00').getTime() + Number(days) * 86400000)); }
+
 function makeQuoteId_() {
   return 'PEL-Q-' + Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyMMdd') + '-' + Math.random().toString(36).slice(2, 7).toUpperCase();
 }
@@ -795,6 +829,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Set / rotate admin password', 'configureAdminPassword')
     .addItem('Authorize quotation email', 'authorizeQuotationEmail')
+    .addItem('Payments setup (DuitNow / ToyyibPay)', 'paymentsSetup')
     .addToUi();
 }
 
