@@ -40,7 +40,7 @@ const ctx = {
       return f === 'yyMMdd' ? p.year.slice(2) + p.month + p.day : f === 'yyyy-MM-dd' ? `${p.year}-${p.month}-${p.day}` : `${p.day} ${mon} ${p.year}`; } }
 };
 vm.createContext(ctx);
-['Seed.gs', 'Code.gs', 'Payments.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
+['Seed.gs', 'Code.gs', 'Documents.gs', 'Payments.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
 const run = c => vm.runInContext(c, ctx);
 const call = (obj) => JSON.parse(run('(function(o){return payAction_(o).text})')(obj));
 const post = (obj) => JSON.parse(run('(function(o){return doPost({postData:{contents:JSON.stringify(o)},parameter:{}}).text})')(obj));
@@ -113,3 +113,7 @@ t('legacy quote without Valid_Until falls back to created + days', () => { const
 console.log('end');
 
 t('every PDF type carries the live link', () => { const q = run('loadQuote_')(id); ['quotation', 'invoice', 'receipt'].forEach(ty => { run('quotePdf_')(q, ty, ty === 'receipt' ? run('receiptInfoFor_')(q) : {}); assert.ok(lastPdfHtml.includes('payment.html?q=' + id + '&amp;t=' + tok) || lastPdfHtml.includes('payment.html?q=' + id + '&t=' + tok), ty); }); });
+if (process.env.DUMP) {
+  const q = run('loadQuote_')(id);
+  ['quotation', 'invoice', 'receipt'].forEach(ty => { run('quotePdf_')(q, ty, ty === 'receipt' ? run('receiptInfoFor_')(q) : {}); fs.writeFileSync('/tmp/doc-' + ty + '.html', lastPdfHtml); });
+}

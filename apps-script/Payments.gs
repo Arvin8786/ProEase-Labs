@@ -261,10 +261,9 @@ function receiptInfoFor_(quote) {
   };
 }
 
-/** HTML block for the invoice PDF: DuitNow QR image + payment instructions. */
+/** HTML block for the invoice PDF: DuitNow QR image + payment steps. */
 function invoicePaymentBlock_(quote) {
-  var s = paySettings_(), parts = [];
-  var link = s.pageUrl ? s.pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID) : '';
+  var s = paySettings_(), cells = '';
   var amount = amountDue_(quote);
   var cur = String(quote.Currency || 'MYR').toUpperCase() === 'MYR' ? 'RM ' : String(quote.Currency) + ' ';
   var amountText = cur + amount.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -275,35 +274,23 @@ function invoicePaymentBlock_(quote) {
       var type = String(res.getHeaders()['Content-Type'] || '').split(';')[0];
       if (res.getResponseCode() === 200 && /^image\/(png|jpe?g)$/.test(type)) img = 'data:' + type + ';base64,' + Utilities.base64Encode(res.getContent());
     } catch (ignore) {}
-    parts.push('<td style="width:150px;vertical-align:top;text-align:center">' +
-      (img ? '<img src="' + img + '" style="width:130px;height:130px" alt="DuitNow QR">' : '<div style="width:130px;height:130px;border:1px dashed #98a6b8;line-height:130px;font-size:8px;color:#718198">QR on payment page</div>') +
-      '<div style="font-size:8px;font-weight:bold;color:#102747;margin-top:4px">DuitNow QR</div></td>' +
-      '<td style="vertical-align:top;font-size:9px;line-height:1.6;color:#33465c"><div style="font-size:11px;font-weight:bold;color:#102747;margin-bottom:4px">Pay by DuitNow QR</div>' +
-      '1. Open any banking or e-wallet app and scan the QR.<br>2. Enter exactly <strong>' + escHtml_(amountText) + '</strong>.<br>3. Put <strong>' + escHtml_(quote.Invoice_No || ('INV-' + quote.Quote_ID)) + '</strong> as the payment reference.<br>' +
+    cells = '<td width="150" style="vertical-align:top;text-align:center;padding:14px 0 14px 16px">' +
+      (img ? '<img src="' + img + '" width="128" height="128" style="border:1px solid #e3e9f1;border-radius:8px;background:#ffffff" alt="DuitNow QR">' : '<div style="width:128px;height:128px;line-height:128px;border:1px dashed #98a6b8;font-size:8px;color:#718198">QR on payment page</div>') +
+      '<div style="font-size:8px;font-weight:bold;color:#0b1f3f;margin-top:5px;letter-spacing:.6px">SCAN WITH DUITNOW</div></td>' +
+      '<td style="vertical-align:top;padding:14px 16px;font-size:9px;line-height:1.7;color:#33465c"><div style="font-size:11px;font-weight:bold;color:#0b1f3f;margin-bottom:5px">Pay by DuitNow QR</div>' +
+      '1. Open your banking or e-wallet app and scan the QR.<br>2. Enter exactly <strong>' + escHtml_(amountText) + '</strong>.<br>3. Use <strong>' + escHtml_(quote.Invoice_No || ('INV-' + quote.Quote_ID)) + '</strong> as the payment reference.<br>' +
       (s.payee ? 'Payee: <strong>' + escHtml_(s.payee) + '</strong><br>' : '') + (s.duitnowId ? 'DuitNow ID: <strong>' + escHtml_(s.duitnowId) + '</strong><br>' : '') +
-      '4. Tell us you have paid on the payment page so we can verify and issue your receipt.</td>');
+      '4. Press <strong>I have paid</strong> on your payment page so we can confirm and send your receipt.</td>';
   }
-  var online = (s.toyyibEnabled && link) ? '<div style="margin-top:8px;font-size:9px;color:#33465c"><strong>Prefer online banking (FPX)?</strong> Pay securely through ToyyibPay from your payment page. Your receipt is issued automatically once payment is confirmed.</div>' : '';
-  var linkText = '';
-  if (!parts.length && !online) return '';
-  return '<div style="margin-top:18px;padding:12px 14px;border:1px solid #cfe4ea;border-left:3px solid #0d91a2;border-radius:6px;background:#f5fafc">' +
-    (parts.length ? '<table style="width:100%;border-collapse:collapse"><tr>' + parts.join('') + '</tr></table>' : '') + online + linkText + '</div>';
+  var online = s.toyyibEnabled ? '<tr><td colspan="2" style="padding:0 16px 13px;font-size:9px;color:#33465c"><strong style="color:#0b1f3f">Prefer online banking (FPX)?</strong> Pay securely through ToyyibPay from your payment page; your receipt is issued automatically.</td></tr>' : '';
+  if (!cells && !online) return '';
+  return '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:18px;border:1px solid #cfe4ea;border-left:3px solid #0fb5cf;border-radius:10px;background:#f5fafc">' + (cells ? '<tr>' + cells + '</tr>' : '') + online + '</table>';
 }
 
 /** Private page link for a quote, or '' until payment_page_url is set. */
 function quoteLiveLink_(quote) {
   var pageUrl = String(payCompany_().payment_page_url || '').trim();
   return pageUrl ? pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID) : '';
-}
-
-/** Clickable "view live" box printed on the quotation, invoice and receipt PDFs. */
-function liveLinkBlock_(quote, type) {
-  var link = quoteLiveLink_(quote);
-  if (!link) return '';
-  var label = type === 'receipt' ? 'View your payment status and download this receipt online any time:'
-    : (type === 'invoice' ? 'View this invoice, pay online and track your payment:' : 'Review and accept this quotation online (then receive your invoice and pay):');
-  return '<div style="margin-top:16px;padding:10px 14px;border:1px solid #cfe4ea;border-radius:6px;background:#f5fafc;font-size:9px;color:#33465c"><strong style="color:#102747">' + label + '</strong><br>' +
-    '<a href="' + escHtml_(link) + '" style="color:#0d6f80;word-break:break-all">' + escHtml_(link) + '</a></div>';
 }
 
 /* ------------------------------ DuitNow -------------------------------- */

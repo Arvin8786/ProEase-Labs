@@ -53,7 +53,7 @@ Verification, honestly:
 
 ### One-time setup
 
-1. Add the files in `apps-script/` (`Payments.gs`, updated `Code.gs` and `Seed.gs`) to your Apps Script project. Run **ProEase CMS → Set up / repair tabs** (adds the new Quotations columns).
+1. Add the files in `apps-script/` (`Payments.gs`, `Documents.gs`, updated `Code.gs` and `Seed.gs`) to your Apps Script project. Run **ProEase CMS → Set up / repair tabs** (adds the new Quotations columns).
 2. Run **ProEase CMS → Payments setup**. It adds rows to `Company_Profile` and asks for your ToyyibPay secret key and category code (stored in Script Properties, never in the sheet or repo).
 3. In `Company_Profile` fill `duitnow_payee` (and optionally `duitnow_id`). Keep `toyyibpay_sandbox` = TRUE and test with a sandbox account at dev.toyyibpay.com before switching it to FALSE and `toyyibpay_enabled` to TRUE.
 4. Save your DuitNow QR image as `assets/img/duitnow-qr.png` (PNG or JPG) and commit it. Or put a full URL in `duitnow_qr_url`.
