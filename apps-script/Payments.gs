@@ -284,10 +284,26 @@ function invoicePaymentBlock_(quote) {
       '4. Tell us you have paid on the payment page so we can verify and issue your receipt.</td>');
   }
   var online = (s.toyyibEnabled && link) ? '<div style="margin-top:8px;font-size:9px;color:#33465c"><strong>Prefer online banking (FPX)?</strong> Pay securely through ToyyibPay from your payment page. Your receipt is issued automatically once payment is confirmed.</div>' : '';
-  var linkText = link ? '<div style="margin-top:6px;font-size:8px;color:#52667e;word-break:break-all">Payment page: ' + escHtml_(link) + '</div>' : '';
+  var linkText = '';
   if (!parts.length && !online) return '';
   return '<div style="margin-top:18px;padding:12px 14px;border:1px solid #cfe4ea;border-left:3px solid #0d91a2;border-radius:6px;background:#f5fafc">' +
     (parts.length ? '<table style="width:100%;border-collapse:collapse"><tr>' + parts.join('') + '</tr></table>' : '') + online + linkText + '</div>';
+}
+
+/** Private page link for a quote, or '' until payment_page_url is set. */
+function quoteLiveLink_(quote) {
+  var pageUrl = String(payCompany_().payment_page_url || '').trim();
+  return pageUrl ? pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID) : '';
+}
+
+/** Clickable "view live" box printed on the quotation, invoice and receipt PDFs. */
+function liveLinkBlock_(quote, type) {
+  var link = quoteLiveLink_(quote);
+  if (!link) return '';
+  var label = type === 'receipt' ? 'View your payment status and download this receipt online any time:'
+    : (type === 'invoice' ? 'View this invoice, pay online and track your payment:' : 'Review and accept this quotation online (then receive your invoice and pay):');
+  return '<div style="margin-top:16px;padding:10px 14px;border:1px solid #cfe4ea;border-radius:6px;background:#f5fafc;font-size:9px;color:#33465c"><strong style="color:#102747">' + label + '</strong><br>' +
+    '<a href="' + escHtml_(link) + '" style="color:#0d6f80;word-break:break-all">' + escHtml_(link) + '</a></div>';
 }
 
 /* ------------------------------ DuitNow -------------------------------- */
