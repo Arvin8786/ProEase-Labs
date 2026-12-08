@@ -61,3 +61,7 @@ Verification, honestly:
 6. In the admin console use **Copy payment link**, or just send the quotation: the email and WhatsApp text now include the link.
 
 Run `node tools/test_payments.js` to execute the Apps Script payment logic against mocks.
+
+### Expiry
+
+Each quotation has a fixed **Valid until** date, set in the admin console (changing "Valid for (days)" updates the date and vice versa). The date is printed on the quotation PDF and enforced by the server: the link works until the end of that day (Malaysia time). After that the page shows "expired" with buttons to request a new quotation, and accepting is refused. Re-emailing does not extend it; edit the date instead (only possible before the customer accepts). A quote accepted in time stays payable after the date.

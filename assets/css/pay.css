@@ -67,3 +67,4 @@ label.check input{margin-top:4px;width:18px;height:18px;accent-color:#22d3ee}
 .foot{text-align:center}
 @media(max-width:560px){.qr-grid{grid-template-columns:1fr;justify-items:center}.card{padding:18px}}
 #payee-line{margin:14px 0 4px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}

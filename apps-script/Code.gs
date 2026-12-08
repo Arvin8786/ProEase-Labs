@@ -421,19 +421,27 @@ function saveQuote_(input) {
     Discount_Amount: discountAmount,
     Total: cents_(subtotal - discountAmount),
     Validity_Days: Math.floor(Math.max(1, Math.min(365, Number(input.validityDays) || 14))),
+    Valid_Until: '',
     Discount_Reason: cleanText_(input.discountReason, 300),
     Notes: cleanText_(input.notes, 3000),
     Status: 'Draft',
     Sent_At: ''
   };
   if (!quote.Customer_Name) throw new Error('Customer name is required.');
+  var today = ymdKL_(new Date());
+  var untilInput = /^\d{4}-\d{2}-\d{2}$/.test(String(input.validUntil || '')) ? String(input.validUntil) : addDaysYmd_(today, quote.Validity_Days);
+  if (isNaN(new Date(untilInput + 'T00:00:00+08:00').getTime())) throw new Error('Choose a valid "valid until" date.');
+  quote.Valid_Until = untilInput;
+  quote.Validity_Days = Math.max(1, Math.round((new Date(untilInput + 'T12:00:00+08:00') - new Date(today + 'T12:00:00+08:00')) / 86400000));
 
+  if (quote.Valid_Until < today && !findQuote_(id)) throw new Error('The "valid until" date cannot be in the past.');
   var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
   var rowNumber = findRowByValue_(sheet, 'Quote_ID', id);
   if (rowNumber) {
     var existingQuote = rowObject_(sheet, rowNumber);
-    var changedFields = ['Request_Reference', 'Customer_Name', 'Customer_Company', 'Customer_Email', 'Customer_Phone', 'Currency', 'Line_Items_JSON', 'Subtotal', 'Discount_Type', 'Discount_Value', 'Discount_Amount', 'Total', 'Validity_Days', 'Discount_Reason', 'Notes'];
+    var changedFields = ['Request_Reference', 'Customer_Name', 'Customer_Company', 'Customer_Email', 'Customer_Phone', 'Currency', 'Line_Items_JSON', 'Subtotal', 'Discount_Type', 'Discount_Value', 'Discount_Amount', 'Total', 'Valid_Until', 'Discount_Reason', 'Notes'];
     var changed = changedFields.some(function (key) {
+      if (key === 'Valid_Until') return normYmd_(existingQuote.Valid_Until) !== quote.Valid_Until;
       var before = key === 'Subtotal' || key === 'Discount_Value' || key === 'Discount_Amount' || key === 'Total' || key === 'Validity_Days'
         ? amountNumber_(existingQuote[key]) !== amountNumber_(quote[key])
         : String(existingQuote[key] || '') !== String(quote[key] || '');
@@ -441,6 +449,8 @@ function saveQuote_(input) {
     });
     if (changed && ['Accepted', 'Payment Submitted', 'Paid'].indexOf(String(existingQuote.Status)) !== -1) throw new Error('This quotation was accepted by the customer and can no longer be edited. Create a new quotation instead.');
     PAY_COLUMNS_.forEach(function (c) { quote[c] = existingQuote[c] || ''; });
+    if (normYmd_(existingQuote.Valid_Until) === quote.Valid_Until) quote.Validity_Days = amountNumber_(existingQuote.Validity_Days) || quote.Validity_Days;
+    if (!existingQuote.Accepted_At && quote.Valid_Until < today) throw new Error('The "valid until" date has passed. Choose today or a later date so the customer can still accept it.');
     quote.Created_At = existingQuote.Created_At || quote.Created_At;
     quote.Status = changed ? 'Draft' : (existingQuote.Status || 'Draft');
     quote.Sent_At = changed ? '' : (existingQuote.Sent_At || '');
@@ -448,6 +458,7 @@ function saveQuote_(input) {
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
   var row = headers.map(function (header) {
     var value = quote.hasOwnProperty(header) ? quote[header] : '';
+    if (header === 'Valid_Until') return "'" + value;
     return value instanceof Date ? value : (typeof value === 'string' ? safeCell_(value) : value);
   });
   if (rowNumber) sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
@@ -529,7 +540,7 @@ function quotePdf_(quote, documentType, receiptInfo) {
   var receiptAmount = Number(receipt.amount || 0);
   var contact = [company.contact_email, company.contact_phone, company.location].filter(Boolean).map(escHtml_).join(' &nbsp;·&nbsp; ');
   var details = type === 'quotation'
-    ? '<div class="meta-row"><span>Valid for</span><strong>' + Number(quote.Validity_Days || 14) + ' days</strong></div><div class="meta-row"><span>Expiry date</span><strong>' + escHtml_(formatDate_(new Date(issued.getTime() + Number(quote.Validity_Days || 14) * 86400000))) + '</strong></div>'
+    ? '<div class="meta-row"><span>Valid until</span><strong>' + escHtml_(formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000))) + '</strong></div>'
     : (type === 'invoice'
       ? '<div class="meta-row"><span>Status</span><strong>Payment due</strong></div><div class="meta-row"><span>Due date</span><strong>' + escHtml_(formatDate_(new Date(issued.getTime() + Number(quote.Validity_Days || 14) * 86400000))) + '</strong></div>'
       : '<div class="meta-row"><span>Payment date</span><strong>' + escHtml_(formatDate_(receipt.paymentDate || issued)) + '</strong></div><div class="meta-row"><span>Payment method</span><strong>' + escHtml_(receipt.method || 'Other') + '</strong></div>' + (receipt.reference ? '<div class="meta-row"><span>Payment reference</span><strong>' + escHtml_(receipt.reference) + '</strong></div>' : ''));
@@ -707,6 +718,15 @@ function passwordHash_(value, salt) {
 function sessionCacheKey_(token, salt, version) {
   return 'admin_session_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + version + '|' + token, Utilities.Charset.UTF_8));
 }
+
+function normYmd_(v) {
+  var t = String(v || '').replace(/^'/, '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  var d = new Date(t);
+  return isNaN(d.getTime()) ? '' : ymdKL_(d);
+}
+function ymdKL_(d) { return Utilities.formatDate(d, 'Asia/Kuala_Lumpur', 'yyyy-MM-dd'); }
+function addDaysYmd_(ymd, days) { return ymdKL_(new Date(new Date(ymd + 'T12:00:00+08:00').getTime() + Number(days) * 86400000)); }
 
 function makeQuoteId_() {
   return 'PEL-Q-' + Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyMMdd') + '-' + Math.random().toString(36).slice(2, 7).toUpperCase();

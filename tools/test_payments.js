@@ -7,10 +7,10 @@ function mkSheet(name) {
     getRange(r, c, nr = 1, nc = 1) { const self = this; return {
       getValues() { return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => { const v = (self.rows[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })); },
       getDisplayValues() { return this.getValues().map(row => row.map(v => v instanceof Date ? v.toISOString() : String(v))); },
-      setValues(vals) { vals.forEach((row, i) => { self.rows[r - 1 + i] = self.rows[r - 1 + i] || []; row.forEach((v, j) => self.rows[r - 1 + i][c - 1 + j] = v); }); return this; },
+      setValues(vals) { vals = vals.map(r => r.map(v => typeof v === 'string' && /^'\d/.test(v) ? v.slice(1) : v)); vals.forEach((row, i) => { self.rows[r - 1 + i] = self.rows[r - 1 + i] || []; row.forEach((v, j) => self.rows[r - 1 + i][c - 1 + j] = v); }); return this; },
       setValue(v) { self.rows[r - 1] = self.rows[r - 1] || []; self.rows[r - 1][c - 1] = v; return this; },
       setFontWeight() { return this; }, setBackground() { return this; }, setFontColor() { return this; } }; },
-    appendRow(row) { this.rows.push(row.slice()); }, setFrozenRows() {} };
+    appendRow(row) { this.rows.push(row.map(v => typeof v === 'string' && /^'\d/.test(v) ? v.slice(1) : v)); }, setFrozenRows() {} };
   return s;
 }
 const ctx = {
@@ -82,7 +82,7 @@ t('paid quote cannot be re-claimed', () => assert.strictEqual(call({ action: 'pa
 // expiry
 const s2 = run('saveQuote_')({ customerName: 'Old', lines: [{ description: 'X', quantity: 1, unitPrice: 10 }], validityDays: 1 });
 const id2 = s2.quote.Quote_ID, tok2 = run('quoteToken_')(id2);
-run('(function(id){updateQuoteFields_(id,{Sent_At:new Date(Date.now()-5*86400000)})})')(id2);
+run('(function(id){updateQuoteFields_(id,{Valid_Until:"2000-01-01"})})')(id2);
 t('expired quote cannot be accepted', () => { assert.strictEqual(call({ action: 'payView', q: id2, t: tok2 }).state, 'expired'); assert.strictEqual(call({ action: 'payAccept', q: id2, t: tok2, name: 'Old Guy', agree: true }).error, 'EXPIRED'); });
 
 // DuitNow manual confirm path
@@ -100,3 +100,14 @@ call({ action: 'payAccept', q: id4, t: tok4, name: 'Cara Lim', agree: true });
 t('identical resave keeps Accepted state + columns', () => { run('saveQuote_')({ quoteId: id4, customerName: 'Cara', customerEmail: 'c@x.test', lines: [{ description: 'Z', quantity: 1, unitPrice: 80 }], validityDays: 14, discountType: 'fixed', discountValue: 0 }); const q = run('loadQuote_')(id4); assert.strictEqual(q.Status, 'Accepted'); assert.ok(q.Accepted_At); assert.strictEqual(q.Invoice_No, 'INV-' + id4); });
 t('admin re-email after accept keeps Accepted', () => { run('emailQuote_')(id4, 'quotation'); assert.strictEqual(run('loadQuote_')(id4).Status, 'Accepted'); });
 console.log('done');
+
+const ymd = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(d);
+const today = ymd(new Date()), yesterday = ymd(new Date(Date.now() - 86400000)), plus5 = ymd(new Date(Date.now() + 5 * 86400000));
+t('valid-until stored and used (not re-send date)', () => { const q = run('saveQuote_')({ customerName: 'V', customerEmail: 'v@x.test', lines: [{ description: 'A', quantity: 1, unitPrice: 5 }], validUntil: plus5 }).quote; assert.strictEqual(q.Valid_Until, plus5); const tk = run('quoteToken_')(q.Quote_ID); const v = call({ action: 'payView', q: q.Quote_ID, t: tk }); assert.strictEqual(v.state, 'open'); run('emailQuote_')(q.Quote_ID, 'quotation'); assert.strictEqual(run('loadQuote_')(q.Quote_ID).Valid_Until, plus5); });
+t('valid until today is still open (until end of day)', () => { const q = run('saveQuote_')({ customerName: 'T', lines: [{ description: 'A', quantity: 1, unitPrice: 5 }], validUntil: today }).quote; assert.strictEqual(call({ action: 'payView', q: q.Quote_ID, t: run('quoteToken_')(q.Quote_ID) }).state, 'open'); });
+t('day after valid-until: expired, accept refused', () => { const q = run('saveQuote_')({ customerName: 'E', lines: [{ description: 'A', quantity: 1, unitPrice: 5 }], validUntil: plus5 }).quote; run('updateQuoteFields_')(q.Quote_ID, { Valid_Until: yesterday }); const tk = run('quoteToken_')(q.Quote_ID); const v = call({ action: 'payView', q: q.Quote_ID, t: tk }); assert.strictEqual(v.state, 'expired'); assert.strictEqual(call({ action: 'payAccept', q: q.Quote_ID, t: tk, name: 'Late Man', agree: true }).error, 'EXPIRED'); assert.strictEqual(call({ action: 'payInvoice', q: q.Quote_ID, t: tk }).error, 'NOT_ACCEPTED'); });
+t('cannot save a new quote with past valid-until', () => assert.throws(() => run('saveQuote_')({ customerName: 'P', lines: [{ description: 'A', quantity: 1, unitPrice: 5 }], validUntil: yesterday }), /past/));
+t('quotation PDF shows the valid-until date', () => { const q = run('saveQuote_')({ customerName: 'D', lines: [{ description: 'A', quantity: 1, unitPrice: 5 }], validUntil: plus5 }).quote; run('quotePdf_')(run('loadQuote_')(q.Quote_ID), 'quotation', {}); const d = new Date(plus5 + 'T12:00:00+08:00'); const txt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: '2-digit', month: 'short', year: 'numeric' }).format(d).replace(/\s/g, ' '); assert.ok(lastPdfHtml.includes(txt), txt); assert.ok(!lastPdfHtml.includes('Expiry date')); });
+t('accepted quote past its date stays payable', () => { const q = run('saveQuote_')({ customerName: 'K', lines: [{ description: 'A', quantity: 1, unitPrice: 5 }], validUntil: plus5 }).quote; const tk = run('quoteToken_')(q.Quote_ID); call({ action: 'payAccept', q: q.Quote_ID, t: tk, name: 'Kay Lee', agree: true }); run('updateQuoteFields_')(q.Quote_ID, { Valid_Until: '2000-01-01' }); assert.strictEqual(call({ action: 'payView', q: q.Quote_ID, t: tk }).state, 'accepted'); });
+t('legacy quote without Valid_Until falls back to created + days', () => { const q = run('saveQuote_')({ customerName: 'L', lines: [{ description: 'A', quantity: 1, unitPrice: 5 }], validityDays: 3 }).quote; run('updateQuoteFields_')(q.Quote_ID, { Valid_Until: '' }); assert.strictEqual(call({ action: 'payView', q: q.Quote_ID, t: run('quoteToken_')(q.Quote_ID) }).state, 'open'); run('updateQuoteFields_')(q.Quote_ID, { Created_At: new Date(Date.now() - 10 * 86400000) }); assert.strictEqual(call({ action: 'payView', q: q.Quote_ID, t: run('quoteToken_')(q.Quote_ID) }).state, 'expired'); });
+console.log('end');

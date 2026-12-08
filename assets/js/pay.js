@@ -58,7 +58,15 @@
       .then(function () { button.disabled = false; button.textContent = original; });
   }
 
+  function requestLinks(v) {
+    var email = v && v.brand && v.brand.email, phone = String((v && v.brand && v.brand.phone) || '').replace(/\D/g, ''), id = v && v.quote && v.quote.id;
+    var subject = 'Please re-issue quotation ' + (id || ''), body = 'Hello, quotation ' + (id || '') + ' has expired. Please send me a new quotation.';
+    var em = $('message-email'), wa = $('message-wa');
+    em.hidden = !(email && id); if (!em.hidden) em.href = 'mailto:' + email + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    wa.hidden = !(phone && id); if (!wa.hidden) wa.href = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(body);
+  }
   function message(title, text, contact) {
+    requestLinks(null);
     ['loading', 'quote', 'accept', 'invoice', 'pay', 'pending', 'receipt'].forEach(function (id) { show(id, false); });
     show('steps', false);
     $('message-title').textContent = title; $('message-text').textContent = text;
@@ -108,7 +116,7 @@
     renderQuote(v);
     var qt = v.quote;
 
-    if (v.state === 'expired') return message('This quotation has expired', 'Quotations are valid for a limited time. Please contact us and we will send you an updated one.', true);
+    if (v.state === 'expired') { message('This quotation has expired', 'It was valid until ' + qt.expiresOn + '. This link can no longer be used to accept or pay. Please request a new quotation and we will send you an updated one.', false); requestLinks(v); show('message-contact', !v.brand.email && !v.brand.phone); return; }
     if (v.state === 'closed') return message('This quotation is no longer available', 'Please contact us if you have any questions.', true);
 
     var s = v.state;

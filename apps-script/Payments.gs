@@ -157,9 +157,12 @@ function asDate_(v) {
   return isNaN(d.getTime()) ? null : d;
 }
 
+/** End of the "valid until" day (Malaysia time). Legacy quotes without a date fall back to created + validity days. */
 function quoteExpiry_(quote) {
-  var base = asDate_(quote.Sent_At) || asDate_(quote.Created_At) || new Date();
-  return new Date(base.getTime() + Math.max(1, Number(quote.Validity_Days) || 14) * 86400000);
+  var until = normYmd_(quote.Valid_Until instanceof Date ? ymdKL_(quote.Valid_Until) : quote.Valid_Until);
+  if (until) return new Date(until + 'T23:59:59+08:00');
+  var base = asDate_(quote.Created_At) || new Date();
+  return new Date(ymdKL_(new Date(base.getTime() + Math.max(1, Number(quote.Validity_Days) || 14) * 86400000)) + 'T23:59:59+08:00');
 }
 
 function quoteState_(quote) {
@@ -191,7 +194,8 @@ function payView_(quote) {
       total: amountDue_(quote),
       notes: quote.Notes || '',
       validityDays: Number(quote.Validity_Days) || 14,
-      expiresOn: Utilities.formatDate(quoteExpiry_(quote), 'Asia/Kuala_Lumpur', 'dd MMM yyyy')
+      expiresOn: Utilities.formatDate(quoteExpiry_(quote), 'Asia/Kuala_Lumpur', 'dd MMM yyyy'),
+      expired: state === 'expired'
     },
     invoiceNo: quote.Invoice_No || '',
     acceptedAt: quote.Accepted_At ? formatDate_(asDate_(quote.Accepted_At)) : '',

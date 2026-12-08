@@ -420,6 +420,11 @@
     document.getElementById('discount-total').textContent = '− ' + fmt(discount);
     document.getElementById('grand-total').textContent = fmt(Math.max(0, subtotal - discount));
   }
+  function todayStr() { return new Date(new Date().getTime() + 8 * 3600000).toISOString().slice(0, 10); }
+  function localDate(value) { var d = new Date(value); return isNaN(d.getTime()) ? '' : new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10); }
+  function addDays(ymd, days) { return new Date(new Date(ymd + 'T12:00:00Z').getTime() + days * 86400000).toISOString().slice(0, 10); }
+  function syncValidUntilFromDays() { var n = Math.max(1, Math.min(365, Number(document.getElementById('validity-days').value) || 14)); document.getElementById('valid-until').value = addDays(todayStr(), n); }
+  function syncDaysFromValidUntil() { var v = document.getElementById('valid-until').value; if (!v) return; var n = Math.round((new Date(v + 'T12:00:00Z') - new Date(todayStr() + 'T12:00:00Z')) / 86400000); document.getElementById('validity-days').value = Math.max(1, Math.min(365, n)); }
   function startQuote(request) {
     document.getElementById('request-reference').value = request.Reference || '';
     document.getElementById('customer-name').value = request.Name || '';
@@ -428,6 +433,7 @@
     document.getElementById('customer-phone').value = request.Phone_WhatsApp || '';
     document.getElementById('quote-context').textContent = 'From request ' + (request.Reference || '—') + (request.Selected_Product ? ' · ' + request.Selected_Product : '');
     state.quoteId = '';
+    document.getElementById('validity-days').value = 14; syncValidUntilFromDays();
     document.getElementById('quote-id').textContent = 'NEW DRAFT';
     setQuoteButtons(false);
     state.lines = [];
@@ -459,6 +465,7 @@
       discountValue: document.getElementById('discount-value').value,
       discountReason: document.getElementById('discount-reason').value.trim(),
       validityDays: document.getElementById('validity-days').value,
+      validUntil: document.getElementById('valid-until').value,
       notes: document.getElementById('quote-notes').value.trim()
     };
   }
@@ -516,6 +523,7 @@
     document.getElementById('discount-value').value = quote.Discount_Value || 0;
     document.getElementById('discount-reason').value = quote.Discount_Reason || '';
     document.getElementById('validity-days').value = quote.Validity_Days || 14;
+    document.getElementById('valid-until').value = /^\d{4}-\d{2}-\d{2}$/.test(String(quote.Valid_Until || '').replace(/^'/, '')) ? String(quote.Valid_Until).replace(/^'/, '') : addDays(localDate(quote.Created_At) || todayStr(), Number(quote.Validity_Days) || 14);
     document.getElementById('quote-notes').value = quote.Notes || '';
     setQuoteButtons(true); renderLines();
     document.getElementById('quote-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -785,6 +793,9 @@
       showMessage('Receipt PDF generated.', 'success');
     }).catch(function (err) { showMessage(err.message, 'error'); });
   });
+  document.getElementById('validity-days').addEventListener('change', syncValidUntilFromDays);
+  document.getElementById('valid-until').addEventListener('change', syncDaysFromValidUntil);
+  document.getElementById('valid-until').min = todayStr(); syncValidUntilFromDays();
   document.getElementById('send-email').addEventListener('click', sendEmail);
   document.getElementById('copy-pay-link').addEventListener('click', function () { copyPayLink(state.quoteId); });
   document.getElementById('share-whatsapp').addEventListener('click', shareWhatsApp);

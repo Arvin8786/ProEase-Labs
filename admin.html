@@ -155,6 +155,7 @@
               <label>Discount value<input id="discount-value" type="number" min="0" step="0.01" value="0"></label>
               <label>Reason for discount<input id="discount-reason" maxlength="300" placeholder="Required when discount is applied"></label>
               <label>Valid for (days)<input id="validity-days" type="number" min="1" max="365" value="14"></label>
+              <label>Valid until<input id="valid-until" type="date" required></label>
             </div>
             <label class="notes-label">Notes for customer<textarea id="quote-notes" rows="3" maxlength="3000" placeholder="Scope, delivery notes or payment terms"></textarea></label>
             <div class="totals" aria-live="polite"><div><span>Subtotal</span><strong id="subtotal">RM 0.00</strong></div><div><span>Discount</span><strong id="discount-total">− RM 0.00</strong></div><div class="total"><span>Total</span><strong id="grand-total">RM 0.00</strong></div></div>
