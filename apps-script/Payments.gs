@@ -526,24 +526,40 @@ function customerMessage_(quote, kind, channel) {
   var items = msgItems_(quote);
   var total = payMoney_(quote, amountNumber_(quote.Total));
   var until = formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000));
-  var out = [(channel === 'email' ? 'Dear ' : 'Hi ') + (first || 'there') + ',', ''];
+  var out = [(channel === 'whatsapp' ? 'Hi ' : 'Dear ') + (first || 'there') + ',', ''];
   if (kind === 'receipt') {
     out.push('Thank you! We have received your payment of ' + payMoney_(quote, amountNumber_(quote.Amount_Paid || quote.Total)) + ' for:', items, '');
-    out.push(channel === 'email' ? 'Your receipt ' + (quote.Receipt_No || '') + ' is attached.' : 'Your receipt ' + (quote.Receipt_No || '') + ' is ready.');
-    if (link) out.push('View or download it any time here:', link);
+    out.push(channel !== 'whatsapp' ? 'Your receipt ' + (quote.Receipt_No || '') + ' is attached.' : 'Your receipt ' + (quote.Receipt_No || '') + ' is ready.');
+    if (link) out.push(linkLine_('Click this link to view your receipt', link, channel));
   } else if (kind === 'invoice') {
     out.push('Thank you for accepting our quotation. Here is your invoice ' + (quote.Invoice_No || 'INV-' + quote.Quote_ID) + ' for:', items, '', 'Amount due: ' + total, '');
     out.push('To pay, open your private link and choose ' + msgMethods_() + '. Your receipt is issued as soon as payment is confirmed.');
-    if (link) out.push(link);
+    if (link) out.push(linkLine_('Click this link to view your invoice and pay', link, channel));
   } else {
     out.push('Thank you for choosing ' + brand + '! Here is your quotation ' + quote.Quote_ID + ' for:', items, '', 'Total: ' + total, '');
     out.push('To proceed, tap your private link to accept the quotation. Your invoice is issued straight away and you can pay by ' + msgMethods_() + '.');
-    if (link) out.push(link);
+    if (link) out.push(linkLine_('Click this link to review and accept your quotation', link, channel));
     out.push('', 'This quotation is valid until ' + until + '.');
   }
   out.push('', 'Thank you for choosing ' + brand + '. We truly appreciate your business and are happy to help with any questions.');
-  out.push('', channel === 'email' ? 'Warm regards,\n' + brand : '— ' + brand);
+  out.push('', channel !== 'whatsapp' ? 'Warm regards,\n' + brand : '— ' + brand);
   return out.join('\n');
+}
+
+
+/** WhatsApp and plain email cannot hide a URL, so show it under a clear label; HTML email masks it. */
+function linkLine_(label, link, channel) {
+  if (channel === 'html') return '[[LINK|' + label + '|' + link + ']]';
+  return '👉 ' + label + ':\n' + link;
+}
+
+/** HTML version of an email message: the long link is hidden behind a button-style text link. */
+function customerEmailHtml_(quote, kind) {
+  var text = customerMessage_(quote, kind, 'html');
+  var html = escHtml_(text).replace(/\n/g, '<br>').replace(/\[\[LINK\|([^|]*)\|([^\]]*)\]\]/g, function (m, label, url) {
+    return '<a href="' + url + '" style="display:inline-block;background:#1f6fe0;color:#ffffff;text-decoration:none;font-weight:bold;padding:11px 18px;border-radius:8px">' + label + ' →</a>';
+  });
+  return '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#1b2b42">' + html + '</div>';
 }
 
 function adminQuoteMessage_(quoteId, kind) {
@@ -585,6 +601,7 @@ function payEmailCustomer_(quote, type) {
       to: quote.Customer_Email,
       subject: (type === 'receipt' ? 'Your receipt ' : 'Your invoice ') + quote.Quote_ID + ' from ' + s.brand + (type === 'receipt' ? ' — thank you' : ''),
       body: customerMessage_(quote, type === 'receipt' ? 'receipt' : 'invoice', 'email'),
+      htmlBody: customerEmailHtml_(quote, type === 'receipt' ? 'receipt' : 'invoice'),
       attachments: [pdf]
     });
   } catch (ignore) {}

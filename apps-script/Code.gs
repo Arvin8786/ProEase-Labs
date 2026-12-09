@@ -489,6 +489,7 @@ function emailQuote_(quoteId, documentType) {
       to: quote.Customer_Email,
       subject: (type === 'invoice' ? 'Your invoice ' : 'Your quotation ') + quote.Quote_ID + ' from ' + brand + ' — thank you for choosing us',
       body: customerMessage_(quote, type, 'email'),
+      htmlBody: customerEmailHtml_(quote, type),
       attachments: [pdf]
     });
   } catch (err) {
