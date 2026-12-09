@@ -438,6 +438,7 @@ function markPaid_(quoteId, info) {
   quote = loadQuote_(quoteId);
   if (changed) {
     if (quote.Request_Reference) setRequestStatus_(quote.Request_Reference, 'Won');
+    try { fulfilQuote_(quote.Quote_ID); } catch (ignore) {}
     payNotifyOwner_('Payment received: ' + quote.Quote_ID, payMoney_(quote, amountNumber_(quote.Amount_Paid)) + ' via ' + quote.Payment_Method + ' from ' + quote.Customer_Name + '.\nReceipt ' + quote.Receipt_No + ' has been issued.');
     if (!info.quiet) payEmailCustomer_(quote, 'receipt');
   }

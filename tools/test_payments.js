@@ -16,7 +16,7 @@ function mkSheet(name) {
 }
 const ctx = {
   console, Date, JSON, Math, Number, String, Array, Object, isFinite, isNaN, encodeURIComponent, Error, RegExp, parseInt,
-  SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = mkSheet(n)) }) },
+  SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = mkSheet(n)) }), openById: id => { if (id === 'BAD') throw new Error('no access'); const ext = (ctx.__ext = ctx.__ext || {}); ext[id] = ext[id] || {}; return { getSheetByName: n => ext[id][n] || null, insertSheet: n => (ext[id][n] = mkSheet(n)) }; } },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   CacheService: { getScriptCache: () => ({ get: () => null, put() {}, remove() {} }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => props[k] = v }) },
@@ -25,6 +25,7 @@ const ctx = {
   MailApp: { sendEmail: m => mails.push(m), getRemainingDailyQuota: () => 100 },
   ScriptApp: { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
   UrlFetchApp: { fetch(url, opt) { fetches.push({ url, opt });
+    if (/hook\.example/.test(url)) { ctx.__hook = JSON.parse(opt.payload); ctx.__hookAuth = opt.headers.Authorization; return { getResponseCode: () => 200, getContentText: () => 'ok' }; }
     if (/duitnow-qr/.test(url)) return { getResponseCode: () => 200, getHeaders: () => ({ 'Content-Type': 'image/png' }), getContent: () => Buffer.from('PNGDATA'), getContentText: () => '' };
     if (/createBill/.test(url)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify([{ BillCode: 'bill123' }]) };
     if (/getBillTransactions/.test(url)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify(ctx.__paid ? [{ billpaymentStatus: '1', billpaymentAmount: ctx.__paidAmount, billpaymentInvoiceNo: 'TP999', billExternalReferenceNo: ctx.__quoteId }] : []) };
@@ -41,7 +42,7 @@ const ctx = {
       return f === 'yyMMdd' ? p.year.slice(2) + p.month + p.day : f === 'yyyy-MM-dd' ? `${p.year}-${p.month}-${p.day}` : `${p.day} ${mon} ${p.year}`; } }
 };
 vm.createContext(ctx);
-['Seed.gs', 'Code.gs', 'Documents.gs', 'Payments.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
+['Seed.gs', 'Code.gs', 'Documents.gs', 'Payments.gs', 'Fulfilment.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
 const run = c => vm.runInContext(c, ctx);
 const call = (obj) => JSON.parse(run('(function(o){return payAction_(o).text})')(obj));
 const post = (obj) => JSON.parse(run('(function(o){return doPost({postData:{contents:JSON.stringify(o)},parameter:{}}).text})')(obj));
@@ -121,6 +122,30 @@ t('customer message has name, item, price, link, thanks (quotation/invoice/recei
 t('customer save + phone fallback from customer profile', () => { const c = run('saveCustomer_')({ Name: 'Walk In', Phone: '0123334444', Email: 'walk@x.test' }).customer; assert.ok(/^CUS-/.test(c.Customer_ID)); assert.throws(() => run('saveCustomer_')({ Name: '' }), /required/); const q = run('saveQuote_')({ customerName: 'Walk In', customerEmail: 'walk@x.test', lines: [{ description: 'Repair', quantity: 2, unitPrice: 50 }], validityDays: 7 }).quote; const m = run('adminQuoteMessage_')(q.Quote_ID, 'quotation'); assert.strictEqual(m.phone, '0123334444'); assert.ok(m.text.includes('Repair × 2')); });
 t('quotation email carries name, items, price, link, thanks', () => { const q = run('saveQuote_')({ customerName: 'Mail Mia', customerEmail: 'mia@x.test', lines: [{ description: 'POS setup', quantity: 1, unitPrice: 700 }], validityDays: 14 }).quote; const n = mails.length; run('emailQuote_')(q.Quote_ID, 'quotation'); const m = mails[mails.length - 1]; assert.ok(mails.length > n); ['Mia', 'POS setup', 'RM 700.00', 'payment.html?q=', 'Thank you for choosing'].forEach(x => assert.ok(m.body.includes(x), x)); });
 t('email html masks the link; whatsapp shows labelled link', () => { const q = run('saveQuote_')({ customerName: 'Mask Max', customerEmail: 'max@x.test', lines: [{ description: 'Thing', quantity: 1, unitPrice: 10 }], validityDays: 14 }).quote; run('emailQuote_')(q.Quote_ID, 'quotation'); const m = mails[mails.length - 1]; assert.ok(/<a href="[^"]*payment\.html\?q=/.test(m.htmlBody)); assert.ok(m.htmlBody.includes('Click this link to review and accept your quotation')); assert.ok(!/>\s*https?:\/\//.test(m.htmlBody)); assert.ok(run('adminQuoteMessage_')(q.Quote_ID, '').text.includes('Click this link to review and accept your quotation:')); });
+t('paid BijakTutor purchase is written to the app sheet; others ignored; retry is idempotent', () => {
+  run('fulfilmentSetup')();
+  const rules = sheets['Fulfilment_Rules']; assert.ok(rules && rules.rows.length >= 3);
+  rules.rows[1][2] = 'SHEET_BIJAK'; rules.rows[1][5] = 'TRUE';
+  const q = run('saveQuote_')({ customerName: 'Tutor Tina', customerEmail: 'tina@x.test', customerPhone: '0123', lines: [{ description: 'BijakTutor — Monthly', quantity: 1, unitPrice: 29 }, { description: 'Custom thing', quantity: 1, unitPrice: 100 }], validityDays: 14 }).quote;
+  run('adminConfirmPayment_')({ quoteId: q.Quote_ID, amount: 129, method: 'Cash', sendReceipt: false });
+  const tab = ctx.__ext['SHEET_BIJAK']['ProEase_Purchases'];
+  assert.strictEqual(tab.rows.length, 2);
+  const hdr = tab.rows[0], row = tab.rows[1];
+  assert.strictEqual(row[hdr.indexOf('Customer_Name')], 'Tutor Tina'); assert.strictEqual(row[hdr.indexOf('Plan')], 'Monthly'); assert.strictEqual(String(row[hdr.indexOf('Amount')]), '29'); assert.strictEqual(row[hdr.indexOf('Source')], 'ProEase Labs');
+  const r = run('adminFulfil_')(q.Quote_ID); assert.ok(/already there 1/.test(r.message)); assert.strictEqual(tab.rows.length, 2);
+  assert.ok(sheets['Fulfilment_Log'].rows.some(x => x[5] === 'OK'));
+});
+t('fulfilment failure does not block payment and is logged; webhook works', () => {
+  const rules = sheets['Fulfilment_Rules'];
+  rules.rows[2][2] = 'BAD'; rules.rows[2][5] = 'TRUE';
+  const q = run('saveQuote_')({ customerName: 'Fly Fay', lines: [{ description: 'FLbyMuhdIsa - Prototype access', quantity: 1, unitPrice: 50 }], validityDays: 14 }).quote;
+  run('adminConfirmPayment_')({ quoteId: q.Quote_ID, amount: 50, sendReceipt: false });
+  assert.strictEqual(run('loadQuote_')(q.Quote_ID).Payment_Status, 'Paid');
+  assert.ok(sheets['Fulfilment_Log'].rows.some(x => x[5] === 'ERROR' && /Cannot open/.test(x[6])));
+  rules.rows[2][1] = 'webhook'; rules.rows[2][2] = 'https://hook.example/in'; rules.rows[2][4] = 'tok'; rules.rows[2][5] = 'TRUE';
+  run('adminFulfil_')(q.Quote_ID);
+  assert.strictEqual(ctx.__hook.record.product, 'FLbyMuhdIsa'); assert.strictEqual(ctx.__hook.record.plan, 'Prototype access'); assert.strictEqual(ctx.__hookAuth, 'Bearer tok');
+});
 if (process.env.DUMP) {
   const q = run('loadQuote_')(id);
   ['quotation', 'invoice', 'receipt'].forEach(ty => { run('quotePdf_')(q, ty, ty === 'receipt' ? run('receiptInfoFor_')(q) : {}); fs.writeFileSync('/tmp/doc-' + ty + '.html', lastPdfHtml); });
