@@ -49,3 +49,7 @@ footer_legal,© {year} ProEase Labs. All rights reserved.,{year} is replaced aut
 form_success_message,"Thank you — your request is in. We'll reply within one business day, usually on WhatsApp.",
 seo_title,"ProEase Labs — SME ERP, HRM & Custom Software",Browser tab title on the home page
 seo_description,"Enterprise-grade operational discipline built for SME budgets. ProEase ERP, HRM and the ProEase+ all-in-one suite, plus custom software on request.",
+pricing_heading,Pricing at a glance,Heading of the home-page pricing overview (built automatically from each product tier in the Products tab)
+pricing_intro,"Transparent starting prices. Open any product to see exactly what is included.",Short line under the pricing heading
+testimonials_heading,What customers say,Heading for the customer quotes section
+testimonials,,"Optional. Leave empty to hide the section. Format: Name, Role :: Quote | Name, Role :: Quote"

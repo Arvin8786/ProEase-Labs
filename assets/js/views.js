@@ -43,6 +43,15 @@
 
   /* ------------------------------ HOME ------------------------------ */
 
+  /** Price line and top benefits for the large flagship card (all from the sheet). */
+  function featuredExtras(p) {
+    var tiers = Data.tiers(p).filter(function (t) { return /\d/.test(t.price); });
+    var from = tiers[0];
+    var benefits = U.pairs(p.Key_Benefits).slice(0, 3);
+    return (from ? '<div class="pcard-from"><span>From</span><strong>' + esc(from.price) + '</strong>' + (from.billing ? '<small>' + esc(from.billing) + '</small>' : '') + '</div>' : '') +
+      (benefits.length ? '<ul class="pcard-points">' + benefits.map(function (b) { return '<li>' + icon('check') + '<span>' + esc(b.title) + '</span></li>'; }).join('') + '</ul>' : '');
+  }
+
   function productCard(p, featured) {
     var pill = (p.Sidebar_Pill && p.Sidebar_Pill !== p.Status) ? '<span class="pill">' + esc(p.Sidebar_Pill) + '</span>' : '';
     var portfolioSample = /portfolio sample|website sample/i.test([p.Status, p.Sidebar_Pill, p.Category].join(' '));
@@ -51,6 +60,7 @@
       '<h3>' + esc(p.Product_Name) + '</h3>' +
       '<p class="pcard-tag">' + esc(p.Tagline) + '</p>' +
       '<p class="pcard-desc">' + esc(p.Short_Description) + '</p>' +
+      (featured ? featuredExtras(p) : '') +
       '<span class="pcard-link">' + (featured ? 'See the full suite' : (portfolioSample ? 'View sample website' : 'View details')) + icon('arrow') + '</span></a>';
   }
 
@@ -74,6 +84,44 @@
     return '<section class="section"><div class="section-head"><span class="kicker">Compare</span><h2>' + esc(Data.co('comparison_heading')) + '</h2></div>' +
       '<div class="cmp-table-wrap"><table class="cmp-table">' + head + body + '</table></div>' +
       '<div class="cmp-cards">' + cards + '</div></section>';
+  }
+
+
+  /** Compact price list for every product that has priced plans in the sheet. */
+  function pricingGlance() {
+    var co = Data.co;
+    var items = Data.state.products.map(function (p) {
+      return { p: p, tiers: Data.tiers(p).filter(function (t) { return t.price; }) };
+    }).filter(function (x) { return x.tiers.length; });
+    if (!items.length) return '';
+    return '<section class="section" id="pricing-glance"><div class="section-head"><span class="kicker">Pricing</span><h2>' + esc(co('pricing_heading', 'Pricing at a glance')) + '</h2><p>' +
+      esc(co('pricing_intro', 'Transparent starting prices. Open any product to see exactly what is included.')) + '</p></div>' +
+      '<div class="pglance">' + items.map(function (x) {
+        return '<a class="pg-card" href="#/product/' + esc(x.p.Slug) + '" style="--accent:' + esc(x.p.Accent_Color || '#0891b2') + '">' +
+          '<h3>' + esc(x.p.Product_Name) + '</h3><p>' + esc(x.p.Tagline) + '</p>' +
+          '<ul>' + x.tiers.slice(0, 4).map(function (t) {
+            return '<li><span>' + esc(t.name) + '</span><strong>' + esc(t.price) + (t.billing && t.billing.length < 24 ? '<small> · ' + esc(t.billing) + '</small>' : '') + '</strong></li>';
+          }).join('') + '</ul><span class="pcard-link">See plans' + icon('arrow') + '</span></a>';
+      }).join('') + '</div></section>';
+  }
+
+  /** Optional: shown only when the sheet has a "testimonials" row. Format: Name, Role :: Quote | Name :: Quote */
+  function testimonials() {
+    var items = U.pairs(Data.co('testimonials')).filter(function (t) { return t.title && t.desc; });
+    if (!items.length) return '';
+    return '<section class="section"><div class="section-head"><span class="kicker">Customers</span><h2>' + esc(Data.co('testimonials_heading', 'What customers say')) + '</h2></div>' +
+      '<div class="quotes">' + items.slice(0, 6).map(function (t) {
+        return '<figure class="quote"><blockquote>' + esc(t.desc) + '</blockquote><figcaption>' + esc(t.title) + '</figcaption></figure>';
+      }).join('') + '</div></section>';
+  }
+
+  /** Three quick ways to reach a person, from existing sheet keys. */
+  function contactStrip() {
+    var co = Data.co, tiles = [];
+    if (Data.whatsapp()) tiles.push('<a class="cs-tile" href="' + esc(Data.whatsapp()) + '" target="_blank" rel="noopener">' + icon('whatsapp') + '<div><strong>WhatsApp</strong><span>Fastest reply</span></div></a>');
+    if (co('contact_email')) tiles.push('<a class="cs-tile" href="mailto:' + esc(co('contact_email')) + '">' + icon('mail') + '<div><strong>Email</strong><span>' + esc(co('contact_email')) + '</span></div></a>');
+    if (co('business_hours') || co('location')) tiles.push('<div class="cs-tile">' + icon('shield') + '<div><strong>' + esc(co('business_hours', 'Based in Malaysia')) + '</strong><span>' + esc(co('location')) + '</span></div></div>');
+    return tiles.length ? '<section class="contact-strip" aria-label="Contact">' + tiles.join('') + '</section>' : '';
   }
 
   function home() {
@@ -124,7 +172,8 @@
         '<div class="apps-grid">' + apps.map(function (p) { return productCard(p); }).join('') + '</div></section>';
     }
 
-    h += process() + faq();
+    h += pricingGlance();
+    h += process() + testimonials() + faq() + contactStrip();
 
     h += '<section class="section cta-band"><div><h2>' + esc(co('custom_heading')) + '</h2><p>' + esc(co('custom_summary')) + '</p>' +
       (services.length ? '<ul class="chips">' + services.map(function (s) { return '<li>' + esc(s.title) + '</li>'; }).join('') + '</ul>' : '') +

@@ -101,6 +101,10 @@
     if (m && desc) m.setAttribute('content', desc);
   }
 
+  function skeleton() {
+    return '<div class="page skel" aria-busy="true" aria-label="Loading"><div class="skel-hero"></div><div class="skel-row"><i></i><i></i><i></i><i></i></div><div class="skel-line w60"></div><div class="skel-line w40"></div><div class="skel-cards"><i></i><i></i><i></i></div></div>';
+  }
+
   function render(keepScroll) {
     var r = parseRoute();
     var html;
@@ -196,13 +200,23 @@
 
     window.addEventListener('hashchange', function () { closeDrawer(); render(false); });
 
-    Data.load(onDataUpdate).then(function () {
-      render(false);
+    function failed() {
+      main.innerHTML = '<div class="page"><section class="phero"><h1>' + esc(Data.co('brand_name', 'ProEase Labs')) + '</h1><p class="lead">We couldn\'t load the page content right now. Please check your connection and try again.</p>' +
+        '<p><button type="button" class="btn btn-primary" id="retry-load">Try again</button></p></section></div>';
       document.body.classList.remove('loading');
-    }).catch(function () {
-      main.innerHTML = '<div class="page"><section class="phero"><h1>ProEase Labs</h1><p class="lead">We couldn\'t load the page content. Check your connection and refresh.</p></section></div>';
-      document.body.classList.remove('loading');
-    });
+      var rb = document.getElementById('retry-load');
+      if (rb) rb.addEventListener('click', function () { main.innerHTML = skeleton(); document.body.classList.add('loading'); start(); });
+    }
+    function start() {
+      if (Data.loadCached()) {
+        // Paint instantly from the last saved sheet data, then update quietly in the background.
+        render(false); document.body.classList.remove('loading');
+        Data.refresh(onDataUpdate, false);
+        return;
+      }
+      Data.load().then(function () { render(false); document.body.classList.remove('loading'); }).catch(failed);
+    }
+    start();
 
   }
 

@@ -4,6 +4,7 @@
  */
 (function () {
   var C = window.PROEASE_CONFIG;
+  var CACHE_KEY = 'proease_content_v1', CACHE_MAX_MS = 14 * 24 * 3600 * 1000;
 
   // Keep prohibited competitor names out of every public text field, even if
   // they are accidentally added to the sheet. The sheet remains the source.
@@ -55,20 +56,37 @@
       Data._sig = JSON.stringify([d.company, d.products, d.websiteFeatures]);
     },
 
-    /** Loads current content from the sheet-backed Apps Script endpoint. */
-    load: function (onUpdate) {
-      if (!C.API_URL) return Promise.reject(new Error('The Google Sheet connection is not configured.'));
-      return fetchJson(apiUrl(true)).then(function (d) {
-        if (!valid(d)) throw new Error('The Google Sheet returned an invalid content response.');
-        Data.apply(d, 'sheet');
+    /** Last good sheet response saved in this browser, so repeat visits paint instantly. */
+    loadCached: function () {
+      try {
+        var raw = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+        if (!raw || !valid(raw.d) || Date.now() - raw.t > CACHE_MAX_MS) return false;
+        Data.apply(raw.d, 'cache');
         return true;
-      });
+      } catch (e) { return false; }
+    },
+    saveCache: function (d) {
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), d: d })); } catch (e) { /* storage full or blocked */ }
+    },
+
+    /** Loads current content from the sheet-backed Apps Script endpoint (uses the server cache; one retry). */
+    load: function () {
+      if (!C.API_URL) return Promise.reject(new Error('The Google Sheet connection is not configured.'));
+      function once() {
+        return fetchJson(apiUrl(false)).then(function (d) {
+          if (!valid(d)) throw new Error('The Google Sheet returned an invalid content response.');
+          Data.apply(d, 'sheet'); Data.saveCache(d);
+          return true;
+        });
+      }
+      return once().catch(function () { return new Promise(function (r) { setTimeout(r, 800); }).then(once); });
     },
 
     refresh: function (onUpdate, bust) {
       if (!C.API_URL) return Promise.resolve(false);
       return fetchJson(apiUrl(bust)).then(function (d) {
         if (!valid(d)) throw new Error('Bad CMS payload');
+        Data.saveCache(d);
         var sig = JSON.stringify([d.company, d.products, d.websiteFeatures]);
         if (sig !== Data._sig) {
           Data.apply(d, 'sheet');
