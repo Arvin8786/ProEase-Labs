@@ -197,7 +197,7 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage'].indexOf(action) !== -1;
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage', 'adminQuoteFulfil'].indexOf(action) !== -1;
 }
 
 function workerLogin_(body) {
@@ -284,6 +284,7 @@ function adminAction_(body) {
   if (body.action === 'adminQuoteConfirmPayment') return adminConfirmPayment_(body);
   if (body.action === 'adminQuoteRejectPayment') return adminRejectPayment_(body.quoteId);
   if (body.action === 'adminQuoteResetPayment') return adminResetPayment_(body.quoteId);
+  if (body.action === 'adminQuoteFulfil') return adminFulfil_(body.quoteId);
   if (body.action === 'adminCustomerSave') return saveCustomer_(body.customer || {});
   if (body.action === 'adminQuoteMessage') return adminQuoteMessage_(String(body.quoteId || ''), String(body.kind || ''));
   throw new Error('Unknown admin action.');
@@ -795,6 +796,7 @@ function onOpen() {
     .addItem('Set / rotate admin password', 'configureAdminPassword')
     .addItem('Authorize quotation email', 'authorizeQuotationEmail')
     .addItem('Payments setup (DuitNow / ToyyibPay)', 'paymentsSetup')
+    .addItem('Fulfilment setup (send purchases to BijakTutor / FLbyMuhdIsa)', 'fulfilmentSetup')
     .addToUi();
 }
 

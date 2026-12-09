@@ -622,7 +622,7 @@
       if (bucket === 'review') { btn('Confirm payment', function () { openPayRecord(q); }); btn('Reject', function () { rejectPayment(q); }); }
       if (bucket === 'unpaid') { btn('Record payment', function () { openPayRecord(q); }); btn('Pay link', function () { copyPayLink(q.Quote_ID); }); }
       if (bucket === 'unpaid' || bucket === 'review') btn('WhatsApp', function () { whatsappSaved(q); });
-      if (bucket === 'manual' || bucket === 'toyyib') { btn('Receipt', function () { viewSavedQuote(q); }); btn('WhatsApp receipt', function () { whatsappSaved(q); }); }
+      if (bucket === 'manual' || bucket === 'toyyib') { btn('Receipt', function () { viewSavedQuote(q); }); btn('WhatsApp receipt', function () { whatsappSaved(q); }); btn('Send to app', function () { sendToApp(q); }); }
       if (bucket === 'manual') btn('Reset to unpaid', function () { resetPayment(q); });
       row.appendChild(label); row.appendChild(actions); wrap.appendChild(row);
     });
@@ -644,6 +644,9 @@
     post('adminQuoteConfirmPayment', { quoteId: q.Quote_ID, method: document.getElementById('pay-method').value, amount: document.getElementById('pay-amount').value, reference: document.getElementById('pay-ref').value.trim(), paidDate: document.getElementById('pay-date').value, sendReceipt: document.getElementById('pay-send').checked })
       .then(function (r) { showMessage(r.message, 'success'); document.getElementById('pay-record').hidden = true; payTarget = null; loadData(); })
       .catch(function (err) { showMessage(err.message, 'error'); });
+  }
+  function sendToApp(q) {
+    post('adminQuoteFulfil', { quoteId: q.Quote_ID }).then(function (r) { showMessage(r.message, 'success'); }).catch(function (err) { showMessage(err.message, 'error'); });
   }
   function resetPayment(q) {
     if (!window.confirm('Reset ' + q.Quote_ID + ' to unpaid? The receipt will no longer be valid.')) return;

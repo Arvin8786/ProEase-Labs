@@ -65,3 +65,15 @@ Run `node tools/test_payments.js` to execute the Apps Script payment logic again
 ### Expiry
 
 Each quotation has a fixed **Valid until** date, set in the admin console (changing "Valid for (days)" updates the date and vice versa). The date is printed on the quotation PDF and enforced by the server: the link works until the end of that day (Malaysia time). After that the page shows "expired" with buttons to request a new quotation, and accepting is refused. Re-emailing does not extend it; edit the date instead (only possible before the customer accepts). A quote accepted in time stays payable after the date.
+
+
+## Sending purchases to BijakTutor / FLbyMuhdIsa (fulfilment)
+
+When a quotation is paid on the ProEase Labs page, the purchase can be written straight into the app that was bought.
+
+1. Add `Fulfilment.gs` to the Apps Script project (with the updated `Code.gs` and `Payments.gs`) and deploy a new version.
+2. Run **ProEase CMS > Fulfilment setup**. It creates `Fulfilment_Rules` and `Fulfilment_Log`, with a row each for BijakTutor and FLbyMuhdIsa.
+3. In `Fulfilment_Rules`, paste the other app's spreadsheet ID in **Target** (the text between `/d/` and `/edit` in its URL) and set **Enabled** to TRUE. Share that spreadsheet with the Google account that owns the script (Editor).
+4. Optional: `Target_Type` = `webhook` posts JSON to an https URL instead (put a token in **Secret**; it is sent as `Authorization: Bearer ...`).
+
+A quotation line is matched by product name (e.g. "BijakTutor — Monthly" -> BijakTutor, plan "Monthly"). Rows go to the `ProEase_Purchases` tab of the target sheet (created automatically with standard columns: Customer_Name, Email, Phone, Product, Plan, Amount, Payment_Ref, Receipt_No, Status...). If the tab already has your own headers, matching columns are filled and the rest left blank. A `ProEase_Ref` column prevents duplicates, so resending is safe. Failures never block payment; check `Fulfilment_Log` and use **Send to app** on the paid row in the admin Payments section to retry.
