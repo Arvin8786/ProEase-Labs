@@ -550,7 +550,7 @@ function customerMessage_(quote, kind, channel) {
 /** WhatsApp and plain email cannot hide a URL, so show it under a clear label; HTML email masks it. */
 function linkLine_(label, link, channel) {
   if (channel === 'html') return '[[LINK|' + label + '|' + link + ']]';
-  return '👉 ' + label + ':\n' + link;
+  return label + ':\n' + link;
 }
 
 /** HTML version of an email message: the long link is hidden behind a button-style text link. */
