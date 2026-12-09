@@ -794,6 +794,7 @@ function onOpen() {
     .addItem('Set / rotate admin password', 'configureAdminPassword')
     .addItem('Authorize quotation email', 'authorizeQuotationEmail')
     .addItem('Payments setup (DuitNow / ToyyibPay)', 'paymentsSetup')
+    .addItem('Check DuitNow QR', 'testDuitnowQr')
     .addToUi();
 }
 
