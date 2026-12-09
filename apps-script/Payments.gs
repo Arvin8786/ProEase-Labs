@@ -439,7 +439,7 @@ function markPaid_(quoteId, info) {
   if (changed) {
     if (quote.Request_Reference) setRequestStatus_(quote.Request_Reference, 'Won');
     payNotifyOwner_('Payment received: ' + quote.Quote_ID, payMoney_(quote, amountNumber_(quote.Amount_Paid)) + ' via ' + quote.Payment_Method + ' from ' + quote.Customer_Name + '.\nReceipt ' + quote.Receipt_No + ' has been issued.');
-    payEmailCustomer_(quote, 'receipt');
+    if (!info.quiet) payEmailCustomer_(quote, 'receipt');
   }
   return quote;
 }
@@ -455,16 +455,43 @@ function adminPayLink_(quoteId) {
   return { ok: true, link: link, state: quoteState_(quote) };
 }
 
+/**
+ * Admin records a payment as received. Works for pending claims AND for direct payments
+ * where the customer never opened the link (bank transfer, cash, cheque, card machine...).
+ */
 function adminConfirmPayment_(body) {
   var quote = loadQuote_(String(body.quoteId || ''));
   if (!quote) throw new Error('Quotation not found.');
   if (String(quote.Payment_Status) === 'Paid') return { ok: true, message: 'Already marked as paid.' };
-  if (!quote.Accepted_At) throw new Error('The customer has not accepted this quotation yet.');
   var amount = body.amount === '' || body.amount == null ? amountDue_(quote) : Number(body.amount);
   if (!isFinite(amount) || amount <= 0) throw new Error('Enter the amount you received.');
   if (amount + 0.005 < amountDue_(quote)) throw new Error('Amount received is less than the invoice total. Record the full payment, or issue a partial receipt from the document tools.');
-  markPaid_(quote.Quote_ID, { method: cleanText_(body.method, 40) || quote.Payment_Method || 'DuitNow QR', amount: amount, reference: cleanText_(body.reference, 120) });
-  return { ok: true, message: 'Payment confirmed and receipt emailed (if the customer has an email address).' };
+  var paidAt = null;
+  var ymd = body.paidDate ? normYmd_(body.paidDate) : '';
+  if (body.paidDate && !ymd) throw new Error('Payment date is not valid.');
+  if (ymd) {
+    paidAt = new Date(ymd + 'T12:00:00+08:00');
+    if (paidAt.getTime() > Date.now() + 86400000) throw new Error('Payment date cannot be in the future.');
+  }
+  var fields = {};
+  if (!quote.Accepted_At) { fields.Accepted_At = new Date().toISOString(); fields.Accepted_By = 'Recorded by admin'; }
+  if (!quote.Invoice_No) fields.Invoice_No = 'INV-' + quote.Quote_ID;
+  if (Object.keys(fields).length) updateQuoteFields_(quote.Quote_ID, fields);
+  var method = cleanText_(body.method, 40) || quote.Payment_Method || 'Bank transfer';
+  var done = markPaid_(quote.Quote_ID, { method: method, amount: amount, reference: cleanText_(body.reference, 120), paidAt: paidAt, quiet: body.sendReceipt === false });
+  return { ok: true, message: 'Payment recorded and receipt ' + done.Receipt_No + ' issued' + (body.sendReceipt === false ? '.' : ' (emailed if the customer has an email address).') };
+}
+
+/** Admin undoes a paid/pending status (e.g. recorded by mistake). Keeps the quotation itself. */
+function adminResetPayment_(quoteId) {
+  var quote = loadQuote_(String(quoteId || ''));
+  if (!quote) throw new Error('Quotation not found.');
+  if (String(quote.Payment_Status || '') === '') return { ok: true, message: 'Already unpaid.' };
+  updateQuoteFields_(quote.Quote_ID, {
+    Payment_Status: '', Payment_Method: '', Payment_Ref: '', Amount_Paid: '', Paid_At: '', Receipt_No: '',
+    Status: quote.Accepted_At ? 'Accepted' : 'Emailed'
+  });
+  return { ok: true, message: 'Payment status reset to unpaid.' };
 }
 
 function adminRejectPayment_(quoteId) {
@@ -473,6 +500,61 @@ function adminRejectPayment_(quoteId) {
   if (String(quote.Payment_Status) === 'Paid') throw new Error('This quotation is already paid.');
   updateQuoteFields_(quote.Quote_ID, { Payment_Status: '', Payment_Ref: '', Status: 'Accepted' });
   return { ok: true, message: 'Payment claim cleared. The customer can submit it again.' };
+}
+
+
+/* ------------------------------ customer messages ---------------------- */
+
+function msgItems_(quote) {
+  var lines = [];
+  try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
+  return lines.map(function (l) { var q = Number(l.quantity) || 1; return '• ' + String(l.description || 'Item') + (q > 1 ? ' × ' + q : ''); }).join('\n');
+}
+
+function msgMethods_() {
+  var s = paySettings_(), m = [];
+  if (s.duitnowEnabled) m.push('DuitNow QR');
+  if (s.toyyibEnabled) m.push('online banking (FPX)');
+  return m.length ? m.join(' or ') : 'the payment options on your page';
+}
+
+/** One wording for email and WhatsApp. kind: quotation | invoice | receipt. channel: email | whatsapp. */
+function customerMessage_(quote, kind, channel) {
+  var s = paySettings_(), brand = s.brand || 'ProEase Labs';
+  var first = String(quote.Customer_Name || '').trim();
+  var link = quoteLiveLink_(quote);
+  var items = msgItems_(quote);
+  var total = payMoney_(quote, amountNumber_(quote.Total));
+  var until = formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000));
+  var out = [(channel === 'email' ? 'Dear ' : 'Hi ') + (first || 'there') + ',', ''];
+  if (kind === 'receipt') {
+    out.push('Thank you! We have received your payment of ' + payMoney_(quote, amountNumber_(quote.Amount_Paid || quote.Total)) + ' for:', items, '');
+    out.push(channel === 'email' ? 'Your receipt ' + (quote.Receipt_No || '') + ' is attached.' : 'Your receipt ' + (quote.Receipt_No || '') + ' is ready.');
+    if (link) out.push('View or download it any time here:', link);
+  } else if (kind === 'invoice') {
+    out.push('Thank you for accepting our quotation. Here is your invoice ' + (quote.Invoice_No || 'INV-' + quote.Quote_ID) + ' for:', items, '', 'Amount due: ' + total, '');
+    out.push('To pay, open your private link and choose ' + msgMethods_() + '. Your receipt is issued as soon as payment is confirmed.');
+    if (link) out.push(link);
+  } else {
+    out.push('Thank you for choosing ' + brand + '! Here is your quotation ' + quote.Quote_ID + ' for:', items, '', 'Total: ' + total, '');
+    out.push('To proceed, tap your private link to accept the quotation. Your invoice is issued straight away and you can pay by ' + msgMethods_() + '.');
+    if (link) out.push(link);
+    out.push('', 'This quotation is valid until ' + until + '.');
+  }
+  out.push('', 'Thank you for choosing ' + brand + '. We truly appreciate your business and are happy to help with any questions.');
+  out.push('', channel === 'email' ? 'Warm regards,\n' + brand : '— ' + brand);
+  return out.join('\n');
+}
+
+function adminQuoteMessage_(quoteId, kind) {
+  var quote = loadQuote_(quoteId);
+  if (!quote) throw new Error('Quotation not found. Save it first.');
+  var st = String(quote.Payment_Status || '');
+  var k = ['quotation', 'invoice', 'receipt'].indexOf(kind) > -1 ? kind : (st === 'Paid' ? 'receipt' : (quote.Accepted_At ? 'invoice' : 'quotation'));
+  var customer = customerForQuote_(quote);
+  var phone = String(quote.Customer_Phone || '') || (customer && customer.Phone) || '';
+  var email = String(quote.Customer_Email || '') || (customer && customer.Email) || '';
+  return { ok: true, kind: k, text: customerMessage_(quote, k, 'whatsapp'), phone: phone, email: email, link: quoteLiveLink_(quote) };
 }
 
 /* ------------------------------ email helpers -------------------------- */
@@ -501,8 +583,8 @@ function payEmailCustomer_(quote, type) {
     var link = s.pageUrl ? '\n\nPayment page: ' + s.pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID) : '';
     MailApp.sendEmail({
       to: quote.Customer_Email,
-      subject: (type === 'receipt' ? 'Payment receipt ' : 'Invoice ') + quote.Quote_ID + ' from ' + s.brand,
-      body: 'Hello ' + quote.Customer_Name + ',\n\n' + (type === 'receipt' ? 'Thank you. We have received your payment. Your receipt is attached.' : 'Thank you for accepting our quotation. Your invoice is attached, with payment options.' + link) + '\n\nRegards,\n' + s.brand,
+      subject: (type === 'receipt' ? 'Your receipt ' : 'Your invoice ') + quote.Quote_ID + ' from ' + s.brand + (type === 'receipt' ? ' — thank you' : ''),
+      body: customerMessage_(quote, type === 'receipt' ? 'receipt' : 'invoice', 'email'),
       attachments: [pdf]
     });
   } catch (ignore) {}

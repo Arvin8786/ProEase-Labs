@@ -27,6 +27,7 @@ var CONFIG = {
   TAB_PROJECTS: 'Project_Links',
   TAB_FEATURES: 'Website_Features',
   TAB_USERS: 'Internal_Users',
+  TAB_CUSTOMERS: 'Customers',
   CACHE_KEY: 'proease_cms_v1',
   CACHE_SECONDS: 300,            // 5 min server cache; cleared automatically on edit
   NOTIFY_EMAIL: '',              // optional: email address to alert on every new enquiry
@@ -196,7 +197,7 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment'].indexOf(action) !== -1;
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage'].indexOf(action) !== -1;
 }
 
 function workerLogin_(body) {
@@ -262,6 +263,7 @@ function adminAction_(body) {
       projects: projects,
       company: cms.company,
       quotations: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_QUOTES, 250) : [],
+      customers: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_CUSTOMERS, 1000) : [],
       users: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_USERS, 500).map(publicUser_) : []
     };
   }
@@ -281,6 +283,9 @@ function adminAction_(body) {
   if (body.action === 'adminQuotePayLink') return adminPayLink_(String(body.quoteId || ''));
   if (body.action === 'adminQuoteConfirmPayment') return adminConfirmPayment_(body);
   if (body.action === 'adminQuoteRejectPayment') return adminRejectPayment_(body.quoteId);
+  if (body.action === 'adminQuoteResetPayment') return adminResetPayment_(body.quoteId);
+  if (body.action === 'adminCustomerSave') return saveCustomer_(body.customer || {});
+  if (body.action === 'adminQuoteMessage') return adminQuoteMessage_(String(body.quoteId || ''), String(body.kind || ''));
   throw new Error('Unknown admin action.');
 }
 
@@ -471,14 +476,19 @@ function emailQuote_(quoteId, documentType) {
   var quote = findQuote_(quoteId);
   if (!quote) throw new Error('Quotation not found.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(quote.Customer_Email || '')) throw new Error('Add a valid customer email address before sending.');
+  if (documentType === 'receipt') {
+    if (String(quote.Payment_Status) !== 'Paid') throw new Error('This quotation has not been paid yet.');
+    payEmailCustomer_(quote, 'receipt');
+    return { ok: true, message: 'Receipt emailed to ' + quote.Customer_Email + '.' };
+  }
   var type = documentType === 'invoice' ? 'invoice' : 'quotation';
   var pdf = quotePdf_(quote, type, {});
   var brand = getCms_(true).company.brand_name || 'ProEase Labs';
   try {
     MailApp.sendEmail({
       to: quote.Customer_Email,
-      subject: (type === 'invoice' ? 'Invoice ' : 'Quotation ') + quote.Quote_ID + ' from ' + brand,
-      body: 'Hello ' + quote.Customer_Name + ',\n\nPlease find your ' + type + ' attached.' + payLinkNote_(quote, type) + '\n\nRegards,\n' + brand,
+      subject: (type === 'invoice' ? 'Your invoice ' : 'Your quotation ') + quote.Quote_ID + ' from ' + brand + ' — thank you for choosing us',
+      body: customerMessage_(quote, type, 'email'),
       attachments: [pdf]
     });
   } catch (err) {
@@ -840,6 +850,7 @@ function setupSheets() {
   var userStatusCol = SEED.userHeaders.indexOf('Status') + 1;
   users.getRange(2, userStatusCol, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['Active', 'Disabled'], true).setAllowInvalid(false).build());
 
+  getOrCreateTab_(CONFIG.TAB_CUSTOMERS, SEED.customerHeaders);
   var enquiries = getOrCreateTab_(CONFIG.TAB_ENQUIRIES, SEED.enquiryHeaders);
   var quotations = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
   quotations.setFrozenRows(1);
@@ -994,4 +1005,41 @@ function notify_(r) {
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+
+/* ------------------------------ customers ------------------------------ */
+
+function saveCustomer_(input) {
+  var name = cleanText_(input.Name, 140);
+  if (!name) throw new Error('Customer name is required.');
+  var email = cleanText_(input.Email, 160);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new Error('Enter a valid email address or leave it empty.');
+  var id = cleanText_(input.Customer_ID, 60) || 'CUS-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+  var sheet = getOrCreateTab_(CONFIG.TAB_CUSTOMERS, SEED.customerHeaders);
+  var row = findRowByValue_(sheet, 'Customer_ID', id);
+  var record = {
+    Customer_ID: id, Name: name, Company: cleanText_(input.Company, 160), Email: email,
+    Phone: cleanText_(input.Phone, 50), Address: cleanText_(input.Address, 400), Notes: cleanText_(input.Notes, 2000),
+    Status: /^archived$/i.test(String(input.Status || '')) ? 'Archived' : 'Active', Updated_At: new Date()
+  };
+  if (row) writeObjectRow_(sheet, row, record);
+  else { record.Created_At = new Date(); appendObject_(sheet, record); }
+  return { ok: true, customer: record };
+}
+
+function phoneKey_(v) { var d = String(v || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-9) : ''; }
+
+/** Finds the saved customer profile that matches a quote (by email, then phone, then exact name). */
+function customerForQuote_(quote) {
+  var list = sheetObjects_(CONFIG.TAB_CUSTOMERS, 2000);
+  var email = String(quote.Customer_Email || '').trim().toLowerCase(), phone = phoneKey_(quote.Customer_Phone), name = String(quote.Customer_Name || '').trim().toLowerCase();
+  var hit = null;
+  list.forEach(function (c) {
+    if (hit) return;
+    if (email && String(c.Email || '').trim().toLowerCase() === email) hit = c;
+    else if (phone && phoneKey_(c.Phone) === phone) hit = c;
+  });
+  if (!hit && name) list.forEach(function (c) { if (!hit && String(c.Name || '').trim().toLowerCase() === name && !c.Email && !c.Phone) hit = c; });
+  return hit;
 }

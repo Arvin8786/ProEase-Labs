@@ -33,95 +33,99 @@ function quotePdf_(quote, documentType, receiptInfo) {
   var total = amountNumber_(quote.Total);
   var paidAmount = Number(info.amount || 0);
 
-  // ---- header band
-  var contact = [company.contact_email, company.contact_phone].filter(Boolean).map(escHtml_).join('&nbsp;&nbsp;|&nbsp;&nbsp;');
-  var logoCell = logo ? '<img src="' + logo + '" width="52" height="52" style="display:block;border-radius:10px" alt="">' : '<div style="width:52px;height:52px;line-height:52px;text-align:center;border-radius:10px;background:#12305c;color:#22d3ee;font-size:20px;font-weight:bold">PE</div>';
-  var header =
-    '<table width="100%" cellspacing="0" cellpadding="0" style="background:' + DOC_NAVY_ + ';border-radius:12px"><tr>' +
-    '<td style="padding:20px 22px;width:62%"><table cellspacing="0" cellpadding="0"><tr><td style="vertical-align:middle;padding-right:14px">' + logoCell + '</td>' +
-    '<td style="vertical-align:middle"><div style="font-size:21px;font-weight:bold;color:#ffffff;letter-spacing:-0.3px">' + escHtml_(brandName) + '</div>' +
-    '<div style="font-size:8px;letter-spacing:1.6px;color:#6fdcec;margin-top:4px;text-transform:uppercase">Practical business software</div>' +
-    (contact ? '<div style="font-size:8px;color:#b9c7da;margin-top:7px">' + contact + '</div>' : '') + '</td></tr></table></td>' +
-    '<td style="padding:20px 22px;text-align:right;vertical-align:middle"><div style="font-size:8px;letter-spacing:1.6px;color:#6fdcec;font-weight:bold">' + kicker + '</div>' +
-    '<div style="font-size:24px;font-weight:bold;color:#ffffff;letter-spacing:1px;margin:5px 0 4px">' + title + '</div>' +
-    '<div style="font-size:10px;font-weight:bold;color:#ffffff">' + escHtml_(id) + '</div></td></tr></table>' +
-    '<div style="height:3px;background:' + DOC_CYAN_ + ';margin:0 14px;border-radius:0 0 4px 4px"></div>';
+  var accent = type === 'receipt' ? DOC_GREEN_ : DOC_BLUE_;
+  var heroBg = type === 'receipt' ? DOC_GREEN_ : DOC_NAVY_;
 
-  // ---- status badge
+  // ---- accent bar + masthead
+  var bar = '<table width="100%" cellspacing="0" cellpadding="0"><tr><td width="68%" style="height:6px;background:' + DOC_NAVY_ + ';font-size:1px;line-height:6px">&nbsp;</td><td width="22%" style="height:6px;background:' + DOC_BLUE_ + ';font-size:1px;line-height:6px">&nbsp;</td><td width="10%" style="height:6px;background:' + DOC_CYAN_ + ';font-size:1px;line-height:6px">&nbsp;</td></tr></table>';
+  var contact = [company.contact_email, company.contact_phone].filter(Boolean).map(escHtml_).join('&nbsp;&nbsp;·&nbsp;&nbsp;');
+  var logoCell = logo ? '<img src="' + logo + '" width="50" height="50" style="display:block;border-radius:10px;background:' + DOC_NAVY_ + '" alt="">' : '<div style="width:50px;height:50px;line-height:50px;text-align:center;border-radius:10px;background:' + DOC_NAVY_ + ';color:#22d3ee;font-size:19px;font-weight:bold">PE</div>';
   var badgeText, badgeColor, badgeBg;
   if (type === 'receipt') { badgeText = 'PAID IN FULL'; badgeColor = DOC_GREEN_; badgeBg = '#e6f6f1'; }
-  else if (type === 'invoice') { badgeText = 'PAYMENT DUE'; badgeColor = '#b45309'; badgeBg = '#fff4e0'; }
-  else { badgeText = 'VALID UNTIL ' + validUntil.toUpperCase(); badgeColor = DOC_BLUE_; badgeBg = '#e8f0fd'; }
-  var badge = '<span style="display:inline-block;padding:5px 11px;border-radius:20px;font-size:8px;font-weight:bold;letter-spacing:1px;color:' + badgeColor + ';background:' + badgeBg + '">' + escHtml_(badgeText) + '</span>';
+  else if (type === 'invoice') { badgeText = 'PAYMENT DUE'; badgeColor = '#b45309'; badgeBg = '#fff1db'; }
+  else { badgeText = 'AWAITING YOUR APPROVAL'; badgeColor = DOC_BLUE_; badgeBg = '#e8f0fd'; }
+  var badge = '<span style="display:inline-block;padding:5px 12px;border-radius:20px;font-size:7.5px;font-weight:bold;letter-spacing:1.1px;color:' + badgeColor + ';background:' + badgeBg + '">' + badgeText + '</span>';
+  var masthead =
+    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:20px"><tr>' +
+    '<td style="vertical-align:middle"><table cellspacing="0" cellpadding="0"><tr><td style="vertical-align:middle;padding-right:13px">' + logoCell + '</td>' +
+    '<td style="vertical-align:middle"><div style="font-size:19px;font-weight:bold;color:' + DOC_NAVY_ + ';letter-spacing:-0.3px">' + escHtml_(brandName) + '</div>' +
+    '<div style="font-size:7.5px;letter-spacing:1.6px;color:' + DOC_CYAN_ + ';margin-top:3px;text-transform:uppercase;font-weight:bold">Practical business software</div>' +
+    (contact ? '<div style="font-size:8px;color:' + DOC_MUTED_ + ';margin-top:5px">' + contact + '</div>' : '') + '</td></tr></table></td>' +
+    '<td style="text-align:right;vertical-align:middle"><div style="font-size:8px;letter-spacing:1.6px;color:' + DOC_MUTED_ + ';font-weight:bold">' + kicker + '</div>' +
+    '<div style="font-size:30px;font-weight:bold;color:' + DOC_NAVY_ + ';letter-spacing:2px;margin:3px 0 4px">' + title + '</div>' +
+    '<div style="font-size:10px;font-weight:bold;color:' + accent + ';margin-bottom:7px">No. ' + escHtml_(id) + '</div>' + badge + '</td></tr></table>';
 
-  // ---- parties + details
+  // ---- customer | details | amount hero
   function metaRow(label, value) {
-    return '<tr><td style="padding:5px 0;font-size:8.5px;color:' + DOC_MUTED_ + ';border-bottom:1px solid ' + DOC_LINE_ + '">' + label + '</td><td style="padding:5px 0;font-size:8.5px;font-weight:bold;color:' + DOC_INK_ + ';text-align:right;border-bottom:1px solid ' + DOC_LINE_ + '">' + value + '</td></tr>';
+    return '<tr><td style="padding:4px 0;font-size:8.5px;color:' + DOC_MUTED_ + ';border-bottom:1px solid ' + DOC_LINE_ + '">' + label + '</td><td style="padding:4px 0;font-size:8.5px;font-weight:bold;color:' + DOC_INK_ + ';text-align:right;border-bottom:1px solid ' + DOC_LINE_ + '">' + value + '</td></tr>';
   }
   var meta = metaRow('Issue date', escHtml_(formatDate_(issued)));
   if (type === 'quotation') meta += metaRow('Valid until', escHtml_(validUntil));
   if (type === 'invoice') meta += metaRow('Quotation ref.', escHtml_(quote.Quote_ID)) + metaRow('Pay by', escHtml_(validUntil));
   if (type === 'receipt') meta += metaRow('Invoice no.', escHtml_(quote.Invoice_No || 'INV-' + quote.Quote_ID)) + metaRow('Quotation ref.', escHtml_(quote.Quote_ID));
   if (type === 'quotation' && quote.Request_Reference) meta += metaRow('Your request', escHtml_(quote.Request_Reference));
-  var parties =
-    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:20px"><tr>' +
-    '<td width="52%" style="vertical-align:top;padding-right:14px"><div style="font-size:8px;letter-spacing:1.2px;color:' + DOC_MUTED_ + ';font-weight:bold;margin-bottom:7px">' + (type === 'receipt' ? 'RECEIVED FROM' : 'PREPARED FOR') + '</div>' +
+  var heroLabel = type === 'receipt' ? 'AMOUNT PAID' : (type === 'invoice' ? 'AMOUNT DUE' : 'QUOTATION TOTAL');
+  var heroValue = type === 'receipt' ? paidAmount : total;
+  var heroNote = type === 'receipt' ? escHtml_(info.method || 'Payment') + ' · ' + escHtml_(formatDate_(info.paymentDate || issued)) + (info.reference ? '<br>Ref: ' + escHtml_(info.reference) : '')
+    : (type === 'invoice' ? 'Please pay by ' + escHtml_(validUntil) : 'Valid until ' + escHtml_(validUntil));
+  var summary =
+    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px"><tr>' +
+    '<td width="31%" style="vertical-align:top;padding-right:12px"><div style="font-size:7.5px;letter-spacing:1.3px;color:' + DOC_MUTED_ + ';font-weight:bold;margin-bottom:7px">' + (type === 'receipt' ? 'RECEIVED FROM' : 'PREPARED FOR') + '</div>' +
     '<div style="font-size:13px;font-weight:bold;color:' + DOC_INK_ + '">' + escHtml_(quote.Customer_Name || '') + '</div>' +
-    '<div style="font-size:9px;line-height:1.7;color:#586b81;margin-top:3px">' + [quote.Customer_Company, quote.Customer_Email, quote.Customer_Phone].filter(Boolean).map(escHtml_).join('<br>') + '</div>' +
-    '<div style="margin-top:10px">' + badge + '</div></td>' +
-    '<td width="48%" style="vertical-align:top;background:#f5f8fc;border:1px solid ' + DOC_LINE_ + ';border-radius:10px;padding:8px 14px"><table width="100%" cellspacing="0" cellpadding="0">' + meta + '</table></td></tr></table>';
-
-  // ---- receipt confirmation panel
-  var receiptPanel = '';
-  if (type === 'receipt') {
-    receiptPanel =
-      '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:18px;background:#e9f7f2;border:1px solid #bfe6d9;border-radius:10px"><tr>' +
-      '<td style="padding:14px 18px;vertical-align:middle"><div style="font-size:8px;letter-spacing:1.4px;font-weight:bold;color:' + DOC_GREEN_ + '">PAYMENT RECEIVED</div>' +
-      '<div style="font-size:22px;font-weight:bold;color:' + DOC_GREEN_ + ';margin-top:3px">' + money(paidAmount) + '</div></td>' +
-      '<td style="padding:14px 18px;text-align:right;font-size:9px;line-height:1.75;color:#33584d;vertical-align:middle">Method: <strong>' + escHtml_(info.method || 'Other') + '</strong><br>Date: <strong>' + escHtml_(formatDate_(info.paymentDate || issued)) + '</strong>' +
-      (info.reference ? '<br>Reference: <strong>' + escHtml_(info.reference) + '</strong>' : '') + '</td></tr></table>';
-  }
+    '<div style="font-size:9px;line-height:1.7;color:#586b81;margin-top:3px">' + [quote.Customer_Company, quote.Customer_Email, quote.Customer_Phone].filter(Boolean).map(escHtml_).join('<br>') + '</div></td>' +
+    '<td width="33%" style="vertical-align:top;padding-right:12px"><table width="100%" cellspacing="0" cellpadding="0">' + meta + '</table></td>' +
+    '<td width="36%" style="vertical-align:middle;background:' + heroBg + ';border-radius:12px;padding:14px 16px"><div style="font-size:7.5px;letter-spacing:1.5px;color:#9fe7f3;font-weight:bold">' + heroLabel + '</div>' +
+    '<div style="font-size:23px;font-weight:bold;color:#ffffff;margin:4px 0 5px;white-space:nowrap">' + money(heroValue) + '</div>' +
+    '<div style="font-size:8.5px;color:#d3e1f2;line-height:1.5">' + heroNote + '</div></td></tr></table>';
 
   // ---- line items
   var rows = lines.map(function (line, i) {
     var amount = amountNumber_(line.amount == null ? Number(line.quantity || 0) * Number(line.unitPrice || 0) : line.amount);
-    return '<tr style="background:' + (i % 2 ? '#f7f9fc' : '#ffffff') + '"><td style="padding:10px 10px;font-size:9.5px;color:' + DOC_INK_ + ';border-bottom:1px solid ' + DOC_LINE_ + ';line-height:1.45">' + escHtml_(line.description) + '</td>' +
-      '<td style="padding:10px 8px;font-size:9.5px;text-align:right;color:#46586f;border-bottom:1px solid ' + DOC_LINE_ + '">' + Number(line.quantity) + '</td>' +
-      '<td style="padding:10px 8px;font-size:9.5px;text-align:right;color:#46586f;border-bottom:1px solid ' + DOC_LINE_ + ';white-space:nowrap">' + money(line.unitPrice) + '</td>' +
-      '<td style="padding:10px 10px;font-size:9.5px;text-align:right;font-weight:bold;color:' + DOC_INK_ + ';border-bottom:1px solid ' + DOC_LINE_ + ';white-space:nowrap">' + money(amount) + '</td></tr>';
+    return '<tr><td style="padding:11px 8px 11px 4px;font-size:8.5px;color:#9aa8ba;border-bottom:1px solid ' + DOC_LINE_ + ';width:22px">' + (i + 1) + '</td>' +
+      '<td style="padding:11px 8px;font-size:10px;color:' + DOC_INK_ + ';border-bottom:1px solid ' + DOC_LINE_ + ';line-height:1.45;font-weight:bold">' + escHtml_(line.description) + '</td>' +
+      '<td style="padding:11px 8px;font-size:9.5px;text-align:center;color:#46586f;border-bottom:1px solid ' + DOC_LINE_ + '">' + Number(line.quantity) + '</td>' +
+      '<td style="padding:11px 8px;font-size:9.5px;text-align:right;color:#46586f;border-bottom:1px solid ' + DOC_LINE_ + ';white-space:nowrap">' + money(line.unitPrice) + '</td>' +
+      '<td style="padding:11px 4px 11px 8px;font-size:10px;text-align:right;font-weight:bold;color:' + DOC_INK_ + ';border-bottom:1px solid ' + DOC_LINE_ + ';white-space:nowrap">' + money(amount) + '</td></tr>';
   }).join('');
-  var th = 'padding:9px 10px;font-size:7.5px;letter-spacing:.9px;text-transform:uppercase;color:#ffffff;background:' + DOC_NAVY_ + ';';
+  var th = 'padding:9px 8px;font-size:7.5px;letter-spacing:1px;text-transform:uppercase;color:' + DOC_NAVY_ + ';background:#eef3fa;border-top:2px solid ' + DOC_NAVY_ + ';font-weight:bold;';
   var items =
-    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:20px;border-collapse:collapse"><thead><tr>' +
-    '<th style="' + th + 'text-align:left;border-radius:8px 0 0 0">Description</th><th style="' + th + 'text-align:right">Qty</th><th style="' + th + 'text-align:right">Unit price</th><th style="' + th + 'text-align:right;border-radius:0 8px 0 0">Amount</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px;border-collapse:collapse"><thead><tr>' +
+    '<th style="' + th + 'text-align:left">#</th><th style="' + th + 'text-align:left">Item / service</th><th style="' + th + 'text-align:center">Qty</th><th style="' + th + 'text-align:right">Unit price</th><th style="' + th + 'text-align:right">Amount</th></tr></thead><tbody>' + rows + '</tbody></table>';
 
   // ---- totals
   function totalRow(label, value, strong) {
-    return '<tr><td style="padding:6px 0;font-size:9px;color:' + (strong ? DOC_NAVY_ : DOC_MUTED_) + ';' + (strong ? 'font-weight:bold;' : '') + '">' + label + '</td><td style="padding:6px 0;font-size:' + (strong ? '13' : '9.5') + 'px;text-align:right;color:' + DOC_INK_ + ';' + (strong ? 'font-weight:bold;color:' + DOC_NAVY_ + ';' : '') + '">' + value + '</td></tr>';
+    return '<tr><td style="padding:6px 0;font-size:9px;color:' + (strong ? DOC_NAVY_ : DOC_MUTED_) + ';' + (strong ? 'font-weight:bold;' : '') + '">' + label + '</td><td style="padding:6px 0;font-size:' + (strong ? '14' : '9.5') + 'px;text-align:right;color:' + DOC_INK_ + ';' + (strong ? 'font-weight:bold;color:' + accent + ';' : '') + '">' + value + '</td></tr>';
   }
   var discount = amountNumber_(quote.Discount_Amount);
   var totalsInner = totalRow('Subtotal', money(amountNumber_(quote.Subtotal))) + (discount > 0 ? totalRow('Discount' + (quote.Discount_Reason ? ' (' + escHtml_(quote.Discount_Reason) + ')' : ''), '− ' + money(discount)) : '');
-  if (type === 'receipt') {
-    totalsInner += '<tr><td colspan="2" style="border-top:2px solid ' + DOC_NAVY_ + ';padding:0"></td></tr>' + totalRow('Invoice total', money(total)) + totalRow('Paid', money(paidAmount)) + totalRow('Balance', money(Math.max(0, total - paidAmount)), true);
-  } else {
-    totalsInner += '<tr><td colspan="2" style="border-top:2px solid ' + DOC_NAVY_ + ';padding:0"></td></tr>' + totalRow(type === 'invoice' ? 'Amount due' : 'Total', money(total), true);
-  }
-  var totals = '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px"><tr><td></td><td width="46%" style="background:#f5f8fc;border:1px solid ' + DOC_LINE_ + ';border-radius:10px;padding:6px 16px"><table width="100%" cellspacing="0" cellpadding="0">' + totalsInner + '</table></td></tr></table>';
+  totalsInner += '<tr><td colspan="2" style="border-top:2px solid ' + DOC_NAVY_ + ';padding:0"></td></tr>';
+  if (type === 'receipt') totalsInner += totalRow('Invoice total', money(total)) + totalRow('Paid', money(paidAmount)) + totalRow('Balance', money(Math.max(0, total - paidAmount)), true);
+  else totalsInner += totalRow(type === 'invoice' ? 'Amount due' : 'Total', money(total), true);
+  var totals = '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:10px"><tr><td></td><td width="42%" style="padding:2px 4px">' + '<table width="100%" cellspacing="0" cellpadding="0">' + totalsInner + '</table></td></tr></table>';
 
-  // ---- notes, payment, link
-  var notes = quote.Notes ? '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:16px"><tr><td style="padding:11px 14px;background:#f5f8fc;border-left:3px solid ' + DOC_CYAN_ + ';border-radius:4px;font-size:9px;line-height:1.6;color:#4d6077"><div style="font-size:7.5px;letter-spacing:1.2px;font-weight:bold;color:' + DOC_MUTED_ + ';margin-bottom:4px">NOTES</div>' + escHtml_(quote.Notes).replace(/\n/g, '<br>') + '</td></tr></table>' : '';
+  // ---- next steps (quotation) / notes / payment / link
+  var steps = '';
+  if (type === 'quotation') {
+    function stepCell(n, head, text) {
+      return '<td width="33%" style="vertical-align:top;padding:12px 13px;background:#f5f8fc;border:1px solid ' + DOC_LINE_ + '"><div style="font-size:9px;font-weight:bold;color:' + DOC_NAVY_ + '"><span style="display:inline-block;width:16px;height:16px;line-height:16px;text-align:center;border-radius:8px;background:' + DOC_BLUE_ + ';color:#ffffff;font-size:8px;margin-right:6px">' + n + '</span>' + head + '</div><div style="font-size:8.5px;line-height:1.55;color:#5a6e86;margin-top:5px">' + text + '</div></td>';
+    }
+    steps = '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:20px"><tr><td colspan="3" style="font-size:7.5px;letter-spacing:1.3px;color:' + DOC_MUTED_ + ';font-weight:bold;padding-bottom:7px">HOW TO PROCEED</td></tr><tr>' +
+      stepCell(1, 'Accept', 'Open your private link below and accept the quotation.') + stepCell(2, 'Receive invoice', 'Your invoice is issued instantly with payment options.') + stepCell(3, 'Pay &amp; get receipt', 'Pay by DuitNow QR or online banking. Your receipt follows.') + '</tr></table>';
+  }
+  var notes = quote.Notes ? '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:16px"><tr><td style="padding:11px 14px;background:#f5f8fc;border-left:3px solid ' + DOC_CYAN_ + ';font-size:9px;line-height:1.6;color:#4d6077"><div style="font-size:7.5px;letter-spacing:1.2px;font-weight:bold;color:' + DOC_MUTED_ + ';margin-bottom:4px">NOTES</div>' + escHtml_(quote.Notes).replace(/\n/g, '<br>') + '</td></tr></table>' : '';
   var payBlock = type === 'invoice' ? invoicePaymentBlock_(quote) : '';
   var cta = liveLinkBlock_(quote, type);
 
   var closing = type === 'quotation' ? 'This proposal is valid until ' + escHtml_(validUntil) + '. Accepting it online confirms the scope and total above.'
-    : (type === 'invoice' ? 'Please pay by the date shown. Your receipt is issued as soon as payment is confirmed.' : 'Thank you for your payment. Please keep this receipt for your records.');
-  var footer =
-    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:26px;border-top:1px solid ' + DOC_LINE_ + '"><tr>' +
-    '<td style="padding-top:10px;font-size:8px;color:#8593a6;line-height:1.6"><strong style="color:#334b65">' + escHtml_(brandName) + '</strong>' + (company.location ? ' &nbsp;·&nbsp; ' + escHtml_(company.location) : '') + '<br>' + closing + '</td>' +
-    '<td style="padding-top:10px;text-align:right;vertical-align:top">' + (logo ? '<img src="' + logo + '" width="26" height="26" style="border-radius:6px;background:' + DOC_NAVY_ + '" alt="">' : '') + '</td></tr></table>';
+    : (type === 'invoice' ? 'Please pay by the date shown. Your receipt is issued as soon as payment is confirmed.' : 'Please keep this receipt for your records.');
+  var thanks = type === 'receipt' ? 'Thank you for your payment, and for doing business with us.' : 'Thank you for doing business with us.';
+  var thankBlock = '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:24px"><tr><td style="text-align:center;padding:16px 14px;background:' + heroBg + ';border-radius:10px"><div style="font-size:13px;font-weight:bold;color:#ffffff">' + thanks + '</div><div style="font-size:8.5px;color:#b9d3ea;margin-top:4px">We appreciate your trust in ' + escHtml_(brandName) + ' and look forward to serving you again.</div></td></tr></table>';
+  var footer = thankBlock +
+    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px"><tr>' +
+    '<td style="padding-top:4px;font-size:8px;color:#8593a6;line-height:1.6"><strong style="color:#334b65">' + escHtml_(brandName) + '</strong>' + (company.location ? ' &nbsp;·&nbsp; ' + escHtml_(company.location) : '') + '<br>' + closing + '</td></tr></table>';
 
-  var html = '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:12mm 14mm 14mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;font-size:10px;color:' + DOC_INK_ + ';-webkit-print-color-adjust:exact;print-color-adjust:exact}table{border-collapse:separate}</style></head><body>' +
-    header + parties + receiptPanel + items + totals + payBlock + cta + notes + footer + '</body></html>';
+  var html = '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:10mm 13mm 12mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;font-size:10px;color:' + DOC_INK_ + ';-webkit-print-color-adjust:exact;print-color-adjust:exact}table{border-collapse:separate}</style></head><body>' +
+    bar + masthead + summary + items + totals + steps + payBlock + cta + notes + footer + '</body></html>';
   var prefix = type === 'invoice' ? 'Invoice-' : (type === 'receipt' ? 'Receipt-' : 'Quotation-');
   return HtmlService.createHtmlOutput(html).getAs(MimeType.PDF).setName('ProEase-' + prefix + id + '.pdf');
 }

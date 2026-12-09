@@ -44,7 +44,7 @@
         <div class="top-actions"><span class="secure-label"><i></i><span id="signed-in-label">Private workspace</span></span><button class="button ghost" id="change-password-button" type="button" hidden>Change password</button><button class="button ghost" id="logout" type="button">Sign out</button></div>
       </header>
       <div class="page-head">
-        <div><p class="eyebrow">CENTRAL WORKSPACE</p><h1>Businesses &amp; projects</h1><p class="muted">Manage sub-businesses, project pages and administrator links, alongside requests and quotations.</p></div>
+        <div><p class="eyebrow">CENTRAL WORKSPACE</p><h1 id="page-title">Overview</h1><p class="muted" id="page-sub">A clear view of your businesses, customers, quotations and payments.</p></div>
         <div class="head-actions"><span class="sync-status" id="sync-status">Waiting for database</span><button class="button ghost" id="refresh" type="button">Sync database</button></div>
       </div>
       <div class="banner" id="app-message" role="status" hidden></div>
@@ -60,23 +60,27 @@
       <div class="workspace-layout">
       <nav class="admin-nav" aria-label="Workspace sections">
         <p class="nav-caption">WORKSPACE</p>
-        <a href="#overview" class="admin-nav-link active"><span>⌂</span>Overview</a>
-        <a href="#projects-panel" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
-        <a href="#request-panel" class="admin-nav-link"><span>▤</span>Requests</a>
-        <a href="#quote-panel" class="admin-nav-link" data-owner-only><span>＄</span>Quotations</a>
-        <a href="#features-panel" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
-        <a href="#users-panel" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
+        <a href="#overview" data-view-link="overview" class="admin-nav-link active"><span>⌂</span>Overview</a>
+        <a href="#request-panel" data-view-link="requests" class="admin-nav-link"><span>▤</span>Requests</a>
+        <a href="#customers-panel" data-view-link="customers" class="admin-nav-link" data-owner-only><span>☺</span>Customers</a>
+        <a href="#quote-panel" data-view-link="quotations" class="admin-nav-link" data-owner-only><span>＄</span>Quotations</a>
+        <a href="#payments-panel" data-view-link="payments" class="admin-nav-link" data-owner-only><span>✓</span>Payments</a>
+        <a href="#projects-panel" data-view-link="projects" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
+        <a href="#features-panel" data-view-link="features" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
+        <a href="#users-panel" data-view-link="users" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
         <div class="nav-note"><strong>Central workspace</strong><span>Manage your portfolio and customer activity in one place.</span></div>
       </nav>
       <div id="workspace-content" class="workspace-content">
-      <section class="metrics" id="overview" aria-label="Workspace summary">
+      <section class="metrics" id="overview" data-view="overview" aria-label="Workspace summary">
         <div class="overview-head"><div><p class="eyebrow">AT A GLANCE</p><h2>Workspace overview</h2><p class="muted">A clear view of your businesses, incoming work and quotations.</p></div><button class="button primary small" id="quick-add-project" type="button">+ Add business or project</button></div>
         <article class="metric"><span>Businesses &amp; projects</span><strong id="metric-projects">—</strong><small>In your directory</small></article>
         <article class="metric"><span>Open requests</span><strong id="metric-open">—</strong><small>Need follow-up</small></article>
         <article class="metric"><span>Quotations</span><strong id="metric-quotes">—</strong><small>Saved in the database</small></article>
+        <article class="metric"><span>Customers</span><strong id="metric-customers">—</strong><small>In your directory</small></article>
+        <article class="metric"><span>Payments to review</span><strong id="metric-pay-review">—</strong><small>Customer says paid</small></article>
         <article class="metric"><span>Visible products</span><strong id="metric-products">—</strong><small>On your public catalogue</small></article>
       </section>
-      <section class="panel projects-panel" id="projects-panel" aria-labelledby="projects-title">
+      <section class="panel projects-panel" id="projects-panel" data-view="projects" aria-labelledby="projects-title">
         <div class="panel-head"><div><span class="section-kicker">PORTFOLIO</span><h2 id="projects-title">Businesses &amp; projects</h2><p>Open each website, prototype or administrator sign-in from here.</p></div><div class="section-tools"><input id="project-search" type="search" aria-label="Search businesses and projects" placeholder="Search projects"><select id="project-status-filter" aria-label="Filter projects"><option value="">All statuses</option><option>Live</option><option>Prototype</option><option>In progress</option><option>Paused</option><option>Archived</option></select><button class="button primary small" id="new-project" type="button">+ Add project</button></div></div>
         <p class="project-help">Admin links are private to this signed-in console. This directory stores links and project details; never store passwords here. Linked public catalogue items continue to use the Products sheet.</p>
         <div class="project-grid" id="project-list"><div class="empty">Project directory will load after sign-in.</div></div>
@@ -98,7 +102,7 @@
           <div class="project-actions"><button class="button primary" type="submit">Save project</button></div>
         </form>
       </section>
-      <section class="panel features-panel" id="features-panel" data-owner-only aria-labelledby="features-title">
+      <section class="panel features-panel" id="features-panel" data-view="features" data-owner-only aria-labelledby="features-title">
         <div class="panel-head"><div><span class="section-kicker">SERVICE CATALOGUE</span><h2 id="features-title">Website build features &amp; rates</h2><p>Choose the standard options customers can request and set your default charge for quotations.</p></div><button class="button primary small" id="new-feature" type="button">+ Add feature</button></div>
         <p class="feature-price-note">Active features appear in the website request form. Default charges are added as editable starting amounts when you create a quotation.</p>
         <div class="feature-admin-list" id="feature-list"><div class="empty">Feature catalogue will load from the database.</div></div>
@@ -115,7 +119,7 @@
           <div class="project-actions"><button class="button primary" type="submit">Save feature</button></div>
         </form>
       </section>
-      <section class="panel users-panel" id="users-panel" data-owner-only hidden aria-labelledby="users-title">
+      <section class="panel users-panel" id="users-panel" data-view="users" data-owner-only hidden aria-labelledby="users-title">
         <div class="panel-head"><div><h2 id="users-title">Team access</h2><p>Add workers, assign a temporary code, or reset and disable access.</p></div><button class="button primary small" id="new-user" type="button">+ Add worker</button></div>
         <p class="project-help">Workers can view requests and project listings. They cannot edit projects, quotations or team access. A reset code forces a new password on next sign-in.</p>
         <div class="user-list" id="user-list"><div class="empty">No team members yet.</div></div>
@@ -133,12 +137,52 @@
         </form>
       </section>
       <div class="workspace-grid">
-        <section class="panel request-panel" id="request-panel" aria-labelledby="requests-title">
+        <section class="panel request-panel" id="request-panel" data-view="requests" aria-labelledby="requests-title">
           <div class="panel-head"><div><span class="section-kicker">CUSTOMER INBOX</span><h2 id="requests-title">Requests</h2><p>Review, track and follow up on new enquiries.</p></div><div class="section-tools"><select id="request-status-filter" aria-label="Filter requests by status"><option value="">All request statuses</option><option>New</option><option>Contacted</option><option>Demo Scheduled</option><option>Quoted</option><option>Won</option><option>Lost</option></select><label class="search-label"><span class="sr-only">Search requests</span><input id="request-search" type="search" placeholder="Search requests"></label><button class="button ghost small" id="export-requests" type="button">Export CSV</button></div></div>
           <div class="request-list" id="request-list"><div class="empty">Sign in and refresh to load requests.</div></div>
         </section>
-        <section class="panel quote-panel" id="quote-panel" data-owner-only aria-labelledby="quote-title">
-          <div class="panel-head"><div><span class="section-kicker">SALES DESK</span><h2 id="quote-title">Quotation builder</h2><p id="quote-context">Choose a request to start a quotation.</p></div><span class="quote-id" id="quote-id"></span></div>
+        <section class="panel payments-panel" id="payments-panel" data-view="payments" data-owner-only aria-labelledby="payments-title">
+          <div class="panel-head"><div><span class="section-kicker">FINANCE</span><h2 id="payments-title">Payments</h2><p>Review payments made outside ToyyibPay and record direct payments (bank transfer, cash, cheque) without the customer using the link.</p></div></div>
+          <div class="pay-toolbar">
+            <label>Show<select id="pay-filter"><option value="review">Needs review (customer says paid)</option><option value="unpaid">Awaiting payment</option><option value="manual">Paid · outside ToyyibPay</option><option value="toyyib">Paid · ToyyibPay</option><option value="all">All quotations</option></select></label>
+            <label>Search<input id="pay-search" type="search" placeholder="Quote, customer, reference"></label>
+          </div>
+          <div class="pay-summary" id="pay-summary"></div>
+          <form id="pay-record" class="pay-record" hidden>
+            <h3 id="pay-record-title">Record payment</h3>
+            <div class="customer-grid">
+              <label>Method<select id="pay-method"><option>Bank transfer</option><option>DuitNow QR</option><option>Cash</option><option>Cheque</option><option>Card machine</option><option>Other</option></select></label>
+              <label>Amount received<input id="pay-amount" type="number" min="0" step="0.01" required></label>
+              <label>Reference<input id="pay-ref" maxlength="120" placeholder="Bank ref / receipt no."></label>
+              <label>Date received<input id="pay-date" type="date"></label>
+            </div>
+            <label class="pay-check"><input type="checkbox" id="pay-send" checked> Email the receipt to the customer</label>
+            <div class="quote-row-actions"><button type="submit" class="primary">Mark as paid &amp; issue receipt</button><button type="button" id="pay-cancel">Cancel</button></div>
+          </form>
+          <div class="quote-list" id="pay-list"><div class="empty">Sign in and refresh to load payments.</div></div>
+        </section>
+        <section class="panel customers-panel" id="customers-panel" data-view="customers" data-owner-only aria-labelledby="customers-title">
+          <div class="panel-head"><div><span class="section-kicker">CLIENT BOOK</span><h2 id="customers-title">Customers</h2><p>Everyone you serve, with their requests, quotations and payments in one place. Works for customers who ask outside the website too.</p></div><div class="section-tools"><input id="customer-search" type="search" placeholder="Search name, company, phone, email"><button class="button primary small" id="new-customer" type="button">+ Add customer</button></div></div>
+          <form id="customer-form" class="project-form" hidden>
+            <input id="cust-id" type="hidden">
+            <div class="project-form-head"><h3 id="customer-form-title">Add a customer</h3><button class="button ghost small" id="cancel-customer" type="button">Cancel</button></div>
+            <div class="project-fields">
+              <label>Name<input id="cust-name" maxlength="140" required></label>
+              <label>Company<input id="cust-company" maxlength="160"></label>
+              <label>Email<input id="cust-email" type="email" maxlength="160"></label>
+              <label>WhatsApp / phone<input id="cust-phone" type="tel" maxlength="50" placeholder="e.g. 0123456789"></label>
+              <label class="project-notes">Address<input id="cust-address" maxlength="400"></label>
+              <label class="project-notes">Notes (preferences, off-platform requests, anything to remember)<textarea id="cust-notes" rows="2" maxlength="2000"></textarea></label>
+            </div>
+            <div class="project-actions"><button class="button primary" type="submit">Save customer</button></div>
+          </form>
+          <div class="customer-split">
+            <div class="customer-list" id="customer-list"><div class="empty">Sign in and refresh to load customers.</div></div>
+            <div class="customer-detail" id="customer-detail"><div class="empty">Select a customer to see their full history.</div></div>
+          </div>
+        </section>
+        <section class="panel quote-panel" id="quote-panel" data-view="quotations" data-owner-only aria-labelledby="quote-title">
+          <div class="panel-head"><div><span class="section-kicker">SALES DESK</span><h2 id="quote-title">Quotation builder</h2><p id="quote-context">Choose a request to start a quotation.</p></div><div class="section-tools"><span class="quote-id" id="quote-id"></span><select id="quote-customer-pick" aria-label="Start from a customer"><option value="">Start from a customer…</option></select><button class="button primary small" id="new-quote" type="button">+ New quotation</button></div></div>
           <form id="quote-form">
             <input type="hidden" id="request-reference">
             <div class="customer-grid">

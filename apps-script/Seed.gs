@@ -27,6 +27,7 @@ var SEED = {
     ["seo", "Search visibility (SEO)", "Set up key page metadata and search-friendly structure.", "", "TRUE", 150, ""],
     ["analytics", "Analytics & reporting", "Measure key website visits and activity.", "", "TRUE", 160, ""]
   ],
+  customerHeaders: ["Customer_ID", "Name", "Company", "Email", "Phone", "Address", "Notes", "Status", "Created_At", "Updated_At"],
   userHeaders: ["User_ID", "Email", "Display_Name", "Role", "Status", "Password_Salt", "Password_Hash", "Must_Change_Password", "Session_Version", "Created_At", "Updated_At", "Last_Login_At"],
   websiteInquiryCategory: "Website & E-commerce Build",
   websiteFeatureOptions: "Product catalogue & product pages | Product categories, search & filters | Shopping cart & order placement | Online checkout & payment integration | Delivery, shipping & pickup options | Order management & notifications | Customer accounts & order history | Customer reviews & testimonials | Video gallery & embedded videos | General assistant chatbot | Promotions, coupons & campaigns | Loyalty or rewards programme | WhatsApp and contact links | Mobile-friendly design | Search visibility (SEO) | Analytics & reporting",
