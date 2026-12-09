@@ -439,7 +439,7 @@ function markPaid_(quoteId, info) {
   if (changed) {
     if (quote.Request_Reference) setRequestStatus_(quote.Request_Reference, 'Won');
     payNotifyOwner_('Payment received: ' + quote.Quote_ID, payMoney_(quote, amountNumber_(quote.Amount_Paid)) + ' via ' + quote.Payment_Method + ' from ' + quote.Customer_Name + '.\nReceipt ' + quote.Receipt_No + ' has been issued.');
-    payEmailCustomer_(quote, 'receipt');
+    if (!info.quiet) payEmailCustomer_(quote, 'receipt');
   }
   return quote;
 }
@@ -455,16 +455,43 @@ function adminPayLink_(quoteId) {
   return { ok: true, link: link, state: quoteState_(quote) };
 }
 
+/**
+ * Admin records a payment as received. Works for pending claims AND for direct payments
+ * where the customer never opened the link (bank transfer, cash, cheque, card machine...).
+ */
 function adminConfirmPayment_(body) {
   var quote = loadQuote_(String(body.quoteId || ''));
   if (!quote) throw new Error('Quotation not found.');
   if (String(quote.Payment_Status) === 'Paid') return { ok: true, message: 'Already marked as paid.' };
-  if (!quote.Accepted_At) throw new Error('The customer has not accepted this quotation yet.');
   var amount = body.amount === '' || body.amount == null ? amountDue_(quote) : Number(body.amount);
   if (!isFinite(amount) || amount <= 0) throw new Error('Enter the amount you received.');
   if (amount + 0.005 < amountDue_(quote)) throw new Error('Amount received is less than the invoice total. Record the full payment, or issue a partial receipt from the document tools.');
-  markPaid_(quote.Quote_ID, { method: cleanText_(body.method, 40) || quote.Payment_Method || 'DuitNow QR', amount: amount, reference: cleanText_(body.reference, 120) });
-  return { ok: true, message: 'Payment confirmed and receipt emailed (if the customer has an email address).' };
+  var paidAt = null;
+  var ymd = body.paidDate ? normYmd_(body.paidDate) : '';
+  if (body.paidDate && !ymd) throw new Error('Payment date is not valid.');
+  if (ymd) {
+    paidAt = new Date(ymd + 'T12:00:00+08:00');
+    if (paidAt.getTime() > Date.now() + 86400000) throw new Error('Payment date cannot be in the future.');
+  }
+  var fields = {};
+  if (!quote.Accepted_At) { fields.Accepted_At = new Date().toISOString(); fields.Accepted_By = 'Recorded by admin'; }
+  if (!quote.Invoice_No) fields.Invoice_No = 'INV-' + quote.Quote_ID;
+  if (Object.keys(fields).length) updateQuoteFields_(quote.Quote_ID, fields);
+  var method = cleanText_(body.method, 40) || quote.Payment_Method || 'Bank transfer';
+  var done = markPaid_(quote.Quote_ID, { method: method, amount: amount, reference: cleanText_(body.reference, 120), paidAt: paidAt, quiet: body.sendReceipt === false });
+  return { ok: true, message: 'Payment recorded and receipt ' + done.Receipt_No + ' issued' + (body.sendReceipt === false ? '.' : ' (emailed if the customer has an email address).') };
+}
+
+/** Admin undoes a paid/pending status (e.g. recorded by mistake). Keeps the quotation itself. */
+function adminResetPayment_(quoteId) {
+  var quote = loadQuote_(String(quoteId || ''));
+  if (!quote) throw new Error('Quotation not found.');
+  if (String(quote.Payment_Status || '') === '') return { ok: true, message: 'Already unpaid.' };
+  updateQuoteFields_(quote.Quote_ID, {
+    Payment_Status: '', Payment_Method: '', Payment_Ref: '', Amount_Paid: '', Paid_At: '', Receipt_No: '',
+    Status: quote.Accepted_At ? 'Accepted' : 'Emailed'
+  });
+  return { ok: true, message: 'Payment status reset to unpaid.' };
 }
 
 function adminRejectPayment_(quoteId) {

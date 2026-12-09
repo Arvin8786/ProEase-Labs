@@ -196,7 +196,7 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment'].indexOf(action) !== -1;
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment'].indexOf(action) !== -1;
 }
 
 function workerLogin_(body) {
@@ -281,6 +281,7 @@ function adminAction_(body) {
   if (body.action === 'adminQuotePayLink') return adminPayLink_(String(body.quoteId || ''));
   if (body.action === 'adminQuoteConfirmPayment') return adminConfirmPayment_(body);
   if (body.action === 'adminQuoteRejectPayment') return adminRejectPayment_(body.quoteId);
+  if (body.action === 'adminQuoteResetPayment') return adminResetPayment_(body.quoteId);
   throw new Error('Unknown admin action.');
 }
 

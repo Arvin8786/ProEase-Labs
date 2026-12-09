@@ -116,6 +116,7 @@
       renderUsers();
       renderCatalog();
       renderQuotes();
+      renderPayments();
       setSyncStatus('Database synced successfully.');
       if (state.role === 'owner' && state.adminVersion < 2) showMessage('Database synced. Update the sheet script to enable website feature pricing, request status updates, invoices and receipts.', 'error');
       else if (message.hidden) showMessage('Database synced successfully.', 'success');
@@ -581,6 +582,65 @@
       .then(function (r) { showMessage(r.message, 'success'); loadData(); })
       .catch(function (err) { showMessage(err.message, 'error'); });
   }
+  var payTarget = null;
+  function payBucket(q) {
+    if (q.Payment_Status === 'Paid') return /toyyib|fpx/i.test(q.Payment_Method || '') ? 'toyyib' : 'manual';
+    if (q.Payment_Status === 'Pending Verification') return 'review';
+    return 'unpaid';
+  }
+  function renderPayments() {
+    var wrap = document.getElementById('pay-list'); if (!wrap) return; wrap.textContent = '';
+    var filter = document.getElementById('pay-filter').value;
+    var query = (document.getElementById('pay-search').value || '').trim().toLowerCase();
+    var all = state.quotations || [];
+    var counts = { review: 0, unpaid: 0, manual: 0, toyyib: 0 };
+    all.forEach(function (q) { counts[payBucket(q)]++; });
+    document.getElementById('pay-summary').textContent = counts.review + ' to review · ' + counts.unpaid + ' awaiting payment · ' + counts.manual + ' paid outside ToyyibPay · ' + counts.toyyib + ' paid via ToyyibPay';
+    var rows = all.filter(function (q) {
+      if (filter !== 'all' && payBucket(q) !== filter) return false;
+      return [q.Quote_ID, q.Customer_Name, q.Customer_Company, q.Payment_Ref, q.Payment_Method].join(' ').toLowerCase().indexOf(query) !== -1;
+    });
+    if (!rows.length) { wrap.innerHTML = '<div class="empty">Nothing to show for this filter.</div>'; return; }
+    rows.slice(0, 80).forEach(function (q) {
+      var bucket = payBucket(q);
+      var row = document.createElement('div'); row.className = 'quote-row';
+      var label = document.createElement('span');
+      var detail = bucket === 'unpaid' ? (q.Status || 'Draft') : [q.Payment_Method, q.Payment_Ref, bucket === 'review' ? 'awaiting your check' : (q.Receipt_No || '')].filter(Boolean).join(' · ');
+      label.textContent = [q.Quote_ID, q.Customer_Name, detail].filter(Boolean).join(' · ');
+      var actions = document.createElement('div'); actions.className = 'quote-row-actions';
+      var amount = document.createElement('strong'); amount.textContent = fmt(bucket === 'manual' || bucket === 'toyyib' ? (q.Amount_Paid || q.Total) : q.Total); actions.appendChild(amount);
+      function btn(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); actions.appendChild(b); }
+      if (bucket === 'review') { btn('Confirm payment', function () { openPayRecord(q); }); btn('Reject', function () { rejectPayment(q); }); }
+      if (bucket === 'unpaid') { btn('Record payment', function () { openPayRecord(q); }); btn('Pay link', function () { copyPayLink(q.Quote_ID); }); }
+      if (bucket === 'manual' || bucket === 'toyyib') btn('Receipt', function () { viewSavedQuote(q); });
+      if (bucket === 'manual') btn('Reset to unpaid', function () { resetPayment(q); });
+      row.appendChild(label); row.appendChild(actions); wrap.appendChild(row);
+    });
+  }
+  function openPayRecord(q) {
+    payTarget = q;
+    var form = document.getElementById('pay-record'); form.hidden = false;
+    document.getElementById('pay-record-title').textContent = (q.Payment_Status === 'Pending Verification' ? 'Confirm payment · ' : 'Record payment · ') + q.Quote_ID + ' · ' + (q.Customer_Name || '');
+    document.getElementById('pay-method').value = /cash|cheque|card/i.test(q.Payment_Method || '') ? q.Payment_Method.replace(/^./, function (c) { return c.toUpperCase(); }) : (q.Payment_Status === 'Pending Verification' ? 'DuitNow QR' : 'Bank transfer');
+    document.getElementById('pay-amount').value = Number(String(q.Total).replace(/[^0-9.]/g, '')) || '';
+    document.getElementById('pay-ref').value = q.Payment_Ref || '';
+    document.getElementById('pay-date').value = todayStr();
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function submitPayRecord(event) {
+    event.preventDefault(); if (!payTarget) return;
+    var q = payTarget;
+    if (!window.confirm('Mark ' + q.Quote_ID + ' as PAID (' + document.getElementById('pay-method').value + ', ' + fmt(document.getElementById('pay-amount').value) + ') and issue the receipt?')) return;
+    post('adminQuoteConfirmPayment', { quoteId: q.Quote_ID, method: document.getElementById('pay-method').value, amount: document.getElementById('pay-amount').value, reference: document.getElementById('pay-ref').value.trim(), paidDate: document.getElementById('pay-date').value, sendReceipt: document.getElementById('pay-send').checked })
+      .then(function (r) { showMessage(r.message, 'success'); document.getElementById('pay-record').hidden = true; payTarget = null; loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  }
+  function resetPayment(q) {
+    if (!window.confirm('Reset ' + q.Quote_ID + ' to unpaid? The receipt will no longer be valid.')) return;
+    post('adminQuoteResetPayment', { quoteId: q.Quote_ID })
+      .then(function (r) { showMessage(r.message, 'success'); loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  }
   function rejectPayment(q) {
     if (!window.confirm('Reject this payment claim for ' + q.Quote_ID + '? The customer will be able to submit it again.')) return;
     post('adminQuoteRejectPayment', { quoteId: q.Quote_ID })
@@ -663,6 +723,10 @@
   document.getElementById('request-status-filter').addEventListener('change', renderRequests);
   document.getElementById('export-requests').addEventListener('click', exportRequests);
   document.getElementById('quote-search').addEventListener('input', renderQuotes);
+  document.getElementById('pay-filter').addEventListener('change', renderPayments);
+  document.getElementById('pay-search').addEventListener('input', renderPayments);
+  document.getElementById('pay-record').addEventListener('submit', submitPayRecord);
+  document.getElementById('pay-cancel').addEventListener('click', function () { document.getElementById('pay-record').hidden = true; payTarget = null; });
   document.querySelectorAll('.admin-nav-link').forEach(function (link) {
     link.addEventListener('click', function () {
       document.querySelectorAll('.admin-nav-link').forEach(function (item) { item.classList.remove('active'); });

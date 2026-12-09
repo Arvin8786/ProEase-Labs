@@ -114,9 +114,11 @@ function quotePdf_(quote, documentType, receiptInfo) {
   var cta = liveLinkBlock_(quote, type);
 
   var closing = type === 'quotation' ? 'This proposal is valid until ' + escHtml_(validUntil) + '. Accepting it online confirms the scope and total above.'
-    : (type === 'invoice' ? 'Please pay by the date shown. Your receipt is issued as soon as payment is confirmed.' : 'Thank you for your payment. Please keep this receipt for your records.');
-  var footer =
-    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:26px;border-top:1px solid ' + DOC_LINE_ + '"><tr>' +
+    : (type === 'invoice' ? 'Please pay by the date shown. Your receipt is issued as soon as payment is confirmed.' : 'Please keep this receipt for your records.');
+  var thanks = type === 'receipt' ? 'Thank you for your payment, and for doing business with us.' : 'Thank you for doing business with us.';
+  var thankBlock = '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px"><tr><td style="text-align:center;padding:12px 14px;background:#f5f8fc;border-radius:6px;font-size:11px;font-weight:bold;color:' + DOC_NAVY_ + '">' + thanks + '<div style="font-size:8.5px;font-weight:normal;color:#6b7c93;margin-top:3px">We appreciate your trust in ' + escHtml_(brandName) + '.</div></td></tr></table>';
+  var footer = thankBlock +
+    '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:18px;border-top:1px solid ' + DOC_LINE_ + '"><tr>' +
     '<td style="padding-top:10px;font-size:8px;color:#8593a6;line-height:1.6"><strong style="color:#334b65">' + escHtml_(brandName) + '</strong>' + (company.location ? ' &nbsp;·&nbsp; ' + escHtml_(company.location) : '') + '<br>' + closing + '</td>' +
     '<td style="padding-top:10px;text-align:right;vertical-align:top">' + (logo ? '<img src="' + logo + '" width="26" height="26" style="border-radius:6px;background:' + DOC_NAVY_ + '" alt="">' : '') + '</td></tr></table>';
 

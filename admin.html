@@ -64,6 +64,7 @@
         <a href="#projects-panel" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
         <a href="#request-panel" class="admin-nav-link"><span>▤</span>Requests</a>
         <a href="#quote-panel" class="admin-nav-link" data-owner-only><span>＄</span>Quotations</a>
+        <a href="#payments-panel" class="admin-nav-link" data-owner-only><span>✓</span>Payments</a>
         <a href="#features-panel" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
         <a href="#users-panel" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
         <div class="nav-note"><strong>Central workspace</strong><span>Manage your portfolio and customer activity in one place.</span></div>
@@ -136,6 +137,26 @@
         <section class="panel request-panel" id="request-panel" aria-labelledby="requests-title">
           <div class="panel-head"><div><span class="section-kicker">CUSTOMER INBOX</span><h2 id="requests-title">Requests</h2><p>Review, track and follow up on new enquiries.</p></div><div class="section-tools"><select id="request-status-filter" aria-label="Filter requests by status"><option value="">All request statuses</option><option>New</option><option>Contacted</option><option>Demo Scheduled</option><option>Quoted</option><option>Won</option><option>Lost</option></select><label class="search-label"><span class="sr-only">Search requests</span><input id="request-search" type="search" placeholder="Search requests"></label><button class="button ghost small" id="export-requests" type="button">Export CSV</button></div></div>
           <div class="request-list" id="request-list"><div class="empty">Sign in and refresh to load requests.</div></div>
+        </section>
+        <section class="panel payments-panel" id="payments-panel" data-owner-only aria-labelledby="payments-title">
+          <div class="panel-head"><div><span class="section-kicker">FINANCE</span><h2 id="payments-title">Payments</h2><p>Review payments made outside ToyyibPay and record direct payments (bank transfer, cash, cheque) without the customer using the link.</p></div></div>
+          <div class="pay-toolbar">
+            <label>Show<select id="pay-filter"><option value="review">Needs review (customer says paid)</option><option value="unpaid">Awaiting payment</option><option value="manual">Paid · outside ToyyibPay</option><option value="toyyib">Paid · ToyyibPay</option><option value="all">All quotations</option></select></label>
+            <label>Search<input id="pay-search" type="search" placeholder="Quote, customer, reference"></label>
+          </div>
+          <div class="pay-summary" id="pay-summary"></div>
+          <form id="pay-record" class="pay-record" hidden>
+            <h3 id="pay-record-title">Record payment</h3>
+            <div class="customer-grid">
+              <label>Method<select id="pay-method"><option>Bank transfer</option><option>DuitNow QR</option><option>Cash</option><option>Cheque</option><option>Card machine</option><option>Other</option></select></label>
+              <label>Amount received<input id="pay-amount" type="number" min="0" step="0.01" required></label>
+              <label>Reference<input id="pay-ref" maxlength="120" placeholder="Bank ref / receipt no."></label>
+              <label>Date received<input id="pay-date" type="date"></label>
+            </div>
+            <label class="pay-check"><input type="checkbox" id="pay-send" checked> Email the receipt to the customer</label>
+            <div class="quote-row-actions"><button type="submit" class="primary">Mark as paid &amp; issue receipt</button><button type="button" id="pay-cancel">Cancel</button></div>
+          </form>
+          <div class="quote-list" id="pay-list"><div class="empty">Sign in and refresh to load payments.</div></div>
         </section>
         <section class="panel quote-panel" id="quote-panel" data-owner-only aria-labelledby="quote-title">
           <div class="panel-head"><div><span class="section-kicker">SALES DESK</span><h2 id="quote-title">Quotation builder</h2><p id="quote-context">Choose a request to start a quotation.</p></div><span class="quote-id" id="quote-id"></span></div>
