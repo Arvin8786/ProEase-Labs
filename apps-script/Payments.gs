@@ -131,6 +131,22 @@ function paymentsSetup() {
   ui.alert('Payments setup saved. Fill the new rows in Company_Profile, then set toyyibpay_enabled to TRUE when ready. Redeploy the web app (New version) so the callback URL is live.');
 }
 
+/** Menu: shows exactly which QR address is used and whether Google can fetch it. */
+function testDuitnowQr() {
+  var s = paySettings_(), msg;
+  if (!s.qrUrl) msg = 'No QR address. In Company_Profile set payment_page_url (for example https://arvin8786.github.io/ProEase-Labs/payment.html) or duitnow_qr_url.';
+  else if (!s.duitnowEnabled) msg = 'duitnow_enabled is FALSE in Company_Profile.\nAddress: ' + s.qrUrl;
+  else {
+    try {
+      var res = UrlFetchApp.fetch(s.qrUrl, { muteHttpExceptions: true, followRedirects: true });
+      msg = 'Address: ' + s.qrUrl + '\nHTTP status: ' + res.getResponseCode() + '\nType: ' + (res.getHeaders()['Content-Type'] || '?') + '\nSize: ' + res.getContent().length + ' bytes\n\n' +
+        (res.getResponseCode() === 200 ? 'OK: the invoice will include this QR.' : 'NOT FOUND: check the file name and that the site has finished publishing.');
+    } catch (err) { msg = 'Address: ' + s.qrUrl + '\nCould not fetch it: ' + err; }
+  }
+  try { SpreadsheetApp.getUi().alert('DuitNow QR check', msg, SpreadsheetApp.getUi().ButtonSet.OK); } catch (ignore) { Logger.log(msg); }
+  return msg;
+}
+
 /* ------------------------------ quote model ---------------------------- */
 
 var PAY_COLUMNS_ = ['Accepted_At', 'Accepted_By', 'Invoice_No', 'Payment_Method', 'Payment_Status', 'Payment_Ref', 'Amount_Paid', 'Paid_At', 'Receipt_No', 'Toyyib_BillCode'];
