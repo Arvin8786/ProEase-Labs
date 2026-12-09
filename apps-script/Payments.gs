@@ -502,6 +502,61 @@ function adminRejectPayment_(quoteId) {
   return { ok: true, message: 'Payment claim cleared. The customer can submit it again.' };
 }
 
+
+/* ------------------------------ customer messages ---------------------- */
+
+function msgItems_(quote) {
+  var lines = [];
+  try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
+  return lines.map(function (l) { var q = Number(l.quantity) || 1; return '• ' + String(l.description || 'Item') + (q > 1 ? ' × ' + q : ''); }).join('\n');
+}
+
+function msgMethods_() {
+  var s = paySettings_(), m = [];
+  if (s.duitnowEnabled) m.push('DuitNow QR');
+  if (s.toyyibEnabled) m.push('online banking (FPX)');
+  return m.length ? m.join(' or ') : 'the payment options on your page';
+}
+
+/** One wording for email and WhatsApp. kind: quotation | invoice | receipt. channel: email | whatsapp. */
+function customerMessage_(quote, kind, channel) {
+  var s = paySettings_(), brand = s.brand || 'ProEase Labs';
+  var first = String(quote.Customer_Name || '').trim();
+  var link = quoteLiveLink_(quote);
+  var items = msgItems_(quote);
+  var total = payMoney_(quote, amountNumber_(quote.Total));
+  var until = formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000));
+  var out = [(channel === 'email' ? 'Dear ' : 'Hi ') + (first || 'there') + ',', ''];
+  if (kind === 'receipt') {
+    out.push('Thank you! We have received your payment of ' + payMoney_(quote, amountNumber_(quote.Amount_Paid || quote.Total)) + ' for:', items, '');
+    out.push(channel === 'email' ? 'Your receipt ' + (quote.Receipt_No || '') + ' is attached.' : 'Your receipt ' + (quote.Receipt_No || '') + ' is ready.');
+    if (link) out.push('View or download it any time here:', link);
+  } else if (kind === 'invoice') {
+    out.push('Thank you for accepting our quotation. Here is your invoice ' + (quote.Invoice_No || 'INV-' + quote.Quote_ID) + ' for:', items, '', 'Amount due: ' + total, '');
+    out.push('To pay, open your private link and choose ' + msgMethods_() + '. Your receipt is issued as soon as payment is confirmed.');
+    if (link) out.push(link);
+  } else {
+    out.push('Thank you for choosing ' + brand + '! Here is your quotation ' + quote.Quote_ID + ' for:', items, '', 'Total: ' + total, '');
+    out.push('To proceed, tap your private link to accept the quotation. Your invoice is issued straight away and you can pay by ' + msgMethods_() + '.');
+    if (link) out.push(link);
+    out.push('', 'This quotation is valid until ' + until + '.');
+  }
+  out.push('', 'Thank you for choosing ' + brand + '. We truly appreciate your business and are happy to help with any questions.');
+  out.push('', channel === 'email' ? 'Warm regards,\n' + brand : '— ' + brand);
+  return out.join('\n');
+}
+
+function adminQuoteMessage_(quoteId, kind) {
+  var quote = loadQuote_(quoteId);
+  if (!quote) throw new Error('Quotation not found. Save it first.');
+  var st = String(quote.Payment_Status || '');
+  var k = ['quotation', 'invoice', 'receipt'].indexOf(kind) > -1 ? kind : (st === 'Paid' ? 'receipt' : (quote.Accepted_At ? 'invoice' : 'quotation'));
+  var customer = customerForQuote_(quote);
+  var phone = String(quote.Customer_Phone || '') || (customer && customer.Phone) || '';
+  var email = String(quote.Customer_Email || '') || (customer && customer.Email) || '';
+  return { ok: true, kind: k, text: customerMessage_(quote, k, 'whatsapp'), phone: phone, email: email, link: quoteLiveLink_(quote) };
+}
+
 /* ------------------------------ email helpers -------------------------- */
 
 function payMoney_(quote, n) {
@@ -528,8 +583,8 @@ function payEmailCustomer_(quote, type) {
     var link = s.pageUrl ? '\n\nPayment page: ' + s.pageUrl + '?q=' + encodeURIComponent(quote.Quote_ID) + '&t=' + quoteToken_(quote.Quote_ID) : '';
     MailApp.sendEmail({
       to: quote.Customer_Email,
-      subject: (type === 'receipt' ? 'Payment receipt ' : 'Invoice ') + quote.Quote_ID + ' from ' + s.brand,
-      body: 'Hello ' + quote.Customer_Name + ',\n\n' + (type === 'receipt' ? 'Thank you. We have received your payment. Your receipt is attached.' : 'Thank you for accepting our quotation. Your invoice is attached, with payment options.' + link) + '\n\nRegards,\n' + s.brand,
+      subject: (type === 'receipt' ? 'Your receipt ' : 'Your invoice ') + quote.Quote_ID + ' from ' + s.brand + (type === 'receipt' ? ' — thank you' : ''),
+      body: customerMessage_(quote, type === 'receipt' ? 'receipt' : 'invoice', 'email'),
       attachments: [pdf]
     });
   } catch (ignore) {}

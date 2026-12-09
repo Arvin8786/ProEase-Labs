@@ -104,12 +104,15 @@
       state.projects = data.projects || [];
       state.users = data.users || [];
       state.quotations = data.quotations || [];
+      state.customers = data.customers || [];
       state.currency = (data.company && data.company.currency) || 'MYR';
       document.getElementById('feature-price-label').childNodes[0].textContent = 'Default charge (' + (state.currency === 'MYR' ? 'RM' : state.currency) + ')';
       document.getElementById('metric-projects').textContent = state.projects.length;
       document.getElementById('metric-open').textContent = state.requests.filter(function (r) { return !/^(won|lost|closed)$/i.test(r.Status || ''); }).length;
       document.getElementById('metric-quotes').textContent = state.role === 'owner' ? state.quotations.length : '—';
       document.getElementById('metric-products').textContent = state.products.length;
+      document.getElementById('metric-pay-review').textContent = state.role === 'owner' ? state.quotations.filter(function (q) { return q.Payment_Status === 'Pending Verification'; }).length : '—';
+      document.getElementById('metric-customers').textContent = state.role === 'owner' ? buildCustomers().length : '—';
       renderRequests();
       renderProjects();
       renderFeatures();
@@ -117,6 +120,8 @@
       renderCatalog();
       renderQuotes();
       renderPayments();
+      renderCustomers();
+      showView(state.view || sessionStorage.getItem('proease_admin_view') || 'overview');
       setSyncStatus('Database synced successfully.');
       if (state.role === 'owner' && state.adminVersion < 2) showMessage('Database synced. Update the sheet script to enable website feature pricing, request status updates, invoices and receipts.', 'error');
       else if (message.hidden) showMessage('Database synced successfully.', 'success');
@@ -427,6 +432,7 @@
   function syncValidUntilFromDays() { var n = Math.max(1, Math.min(365, Number(document.getElementById('validity-days').value) || 14)); document.getElementById('valid-until').value = addDays(todayStr(), n); }
   function syncDaysFromValidUntil() { var v = document.getElementById('valid-until').value; if (!v) return; var n = Math.round((new Date(v + 'T12:00:00Z') - new Date(todayStr() + 'T12:00:00Z')) / 86400000); document.getElementById('validity-days').value = Math.max(1, Math.min(365, n)); }
   function startQuote(request) {
+    showView('quotations');
     document.getElementById('request-reference').value = request.Reference || '';
     document.getElementById('customer-name').value = request.Name || '';
     document.getElementById('customer-company').value = request.Company || '';
@@ -498,6 +504,8 @@
       var open = document.createElement('button'); open.type = 'button'; open.textContent = 'Open / edit'; open.addEventListener('click', function () { openQuote(q); });
       actions.appendChild(amount); actions.appendChild(view); actions.appendChild(open);
       var link = document.createElement('button'); link.type = 'button'; link.textContent = 'Pay link'; link.addEventListener('click', function () { copyPayLink(q.Quote_ID); }); actions.appendChild(link);
+      var wa = document.createElement('button'); wa.type = 'button'; wa.textContent = 'WhatsApp'; wa.addEventListener('click', function () { whatsappSaved(q); }); actions.appendChild(wa);
+      var em = document.createElement('button'); em.type = 'button'; em.textContent = 'Email'; em.addEventListener('click', function () { emailSaved(q); }); actions.appendChild(em);
       if (q.Payment_Status === 'Pending Verification') {
         var confirmBtn = document.createElement('button'); confirmBtn.type = 'button'; confirmBtn.textContent = 'Confirm payment';
         confirmBtn.addEventListener('click', function () { confirmPayment(q); });
@@ -509,6 +517,7 @@
     });
   }
   function openQuote(quote) {
+    showView('quotations');
     var lines = [];
     try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
     state.quoteId = quote.Quote_ID;
@@ -612,7 +621,8 @@
       function btn(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); actions.appendChild(b); }
       if (bucket === 'review') { btn('Confirm payment', function () { openPayRecord(q); }); btn('Reject', function () { rejectPayment(q); }); }
       if (bucket === 'unpaid') { btn('Record payment', function () { openPayRecord(q); }); btn('Pay link', function () { copyPayLink(q.Quote_ID); }); }
-      if (bucket === 'manual' || bucket === 'toyyib') btn('Receipt', function () { viewSavedQuote(q); });
+      if (bucket === 'unpaid' || bucket === 'review') btn('WhatsApp', function () { whatsappSaved(q); });
+      if (bucket === 'manual' || bucket === 'toyyib') { btn('Receipt', function () { viewSavedQuote(q); }); btn('WhatsApp receipt', function () { whatsappSaved(q); }); }
       if (bucket === 'manual') btn('Reset to unpaid', function () { resetPayment(q); });
       row.appendChild(label); row.appendChild(actions); wrap.appendChild(row);
     });
@@ -655,19 +665,168 @@
     return /^\d{8,15}$/.test(digits) ? digits : '';
   }
   function shareWhatsApp() {
-    var customerName = document.getElementById('customer-name').value.trim();
-    var phone = normalizeWhatsAppNumber(document.getElementById('customer-phone').value);
-    if (!phone) { showMessage('Enter a valid customer WhatsApp number with country code. Malaysian numbers starting with 0 are converted automatically.', 'error'); document.getElementById('customer-phone').focus(); return; }
     var waTab = window.open('about:blank', '_blank');
     if (!waTab) { showMessage('Allow pop-ups for this admin site, then try sharing again.', 'error'); return; }
-    saveDraft().then(function () { return Promise.all([getPdf(), post('adminQuotePayLink', { quoteId: state.quoteId }).catch(function () { return null; })]); }).then(function (results) {
-      var pdfResult = results[0], payLink = results[1] && results[1].link;
-      var file = fileFromPdf(pdfResult);
-      var text = 'Hi' + (customerName ? ' ' + customerName : '') + ', please find quotation ' + state.quoteId + ' from ProEase Labs. Total: ' + document.getElementById('grand-total').textContent + '. I will attach the quotation PDF here.' + (payLink ? ' Accept it, get your invoice and pay online here: ' + payLink : '');
-      downloadFile(file);
-      waTab.location = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(text);
-      showMessage('WhatsApp opened to ' + phone + '. Attach the downloaded quotation PDF in that chat before sending.', 'success');
+    saveDraft().then(function () { return Promise.all([getPdf(), post('adminQuoteMessage', { quoteId: state.quoteId, kind: 'quotation' })]); }).then(function (results) {
+      var msg = results[1];
+      var phone = normalizeWhatsAppNumber(document.getElementById('customer-phone').value) || normalizeWhatsAppNumber(msg.phone);
+      if (!phone) throw new Error('No WhatsApp number found. Add one on the quotation or in the customer profile (include the country code; Malaysian numbers starting with 0 are converted automatically).');
+      downloadFile(fileFromPdf(results[0]));
+      waTab.location = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(msg.text);
+      showMessage('WhatsApp opened to +' + phone + ' with the message ready. Attach the downloaded PDF in that chat if you want to include it, then send.', 'success');
     }).catch(function (err) { if (waTab && !waTab.closed) waTab.close(); showMessage(err.message, 'error'); });
+  }
+  /** WhatsApp for any saved quotation (quotation / invoice / receipt wording is chosen from its state). */
+  function whatsappSaved(q) {
+    var waTab = window.open('about:blank', '_blank');
+    if (!waTab) { showMessage('Allow pop-ups for this admin site, then try again.', 'error'); return; }
+    post('adminQuoteMessage', { quoteId: q.Quote_ID, kind: '' }).then(function (msg) {
+      var phone = normalizeWhatsAppNumber(msg.phone);
+      if (!phone) throw new Error('No WhatsApp number for ' + (q.Customer_Name || 'this customer') + '. Add one to the quotation or the customer profile.');
+      waTab.location = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(msg.text);
+      showMessage('WhatsApp opened to +' + phone + ' with the ' + msg.kind + ' message ready to send.', 'success');
+    }).catch(function (err) { if (waTab && !waTab.closed) waTab.close(); showMessage(err.message, 'error'); });
+  }
+  function emailSaved(q) {
+    var type = q.Payment_Status === 'Paid' ? 'receipt' : (q.Accepted_At ? 'invoice' : 'quotation');
+    if (!window.confirm('Email the ' + type + ' for ' + q.Quote_ID + ' to ' + (q.Customer_Email || 'the customer') + '?')) return;
+    post('adminQuoteEmail', { quoteId: q.Quote_ID, documentType: type }).then(function (r) { showMessage(r.message, 'success'); loadData(); }).catch(function (err) { showMessage(err.message, 'error'); });
+  }
+
+  /* ---------------- views ---------------- */
+  function showView(view) {
+    var link = document.querySelector('[data-view-link="' + view + '"]');
+    if (!link || (link.hasAttribute('data-owner-only') && state.role !== 'owner')) view = 'overview';
+    state.view = view; try { sessionStorage.setItem('proease_admin_view', view); } catch (ignore) {}
+    document.querySelectorAll('[data-view]').forEach(function (el) { el.classList.toggle('view-hidden', el.getAttribute('data-view') !== view); });
+    document.querySelectorAll('.admin-nav-link').forEach(function (item) { item.classList.toggle('active', item.getAttribute('data-view-link') === view); });
+    var f = document.querySelector('.console-foot'); if (f) f.classList.toggle('view-hidden', view !== 'quotations');
+    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'] }[view];
+    if (T) { document.getElementById('page-title').textContent = T[0]; document.getElementById('page-sub').textContent = T[1]; }
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------------- customers ---------------- */
+  function pkey(v) { var d = String(v || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-9) : ''; }
+  function lc(v) { return String(v || '').trim().toLowerCase(); }
+  function num(v) { return Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')) || 0; }
+  function custMatches(c, email, phone, name) {
+    if (c.email && email && lc(c.email) === lc(email)) return true;
+    if (c.phone && phone && pkey(c.phone) && pkey(c.phone) === pkey(phone)) return true;
+    return !c.email && !c.phone && !!name && lc(c.name) === lc(name);
+  }
+  function buildCustomers() {
+    var list = (state.customers || []).map(function (r) { return { id: r.Customer_ID, saved: true, rec: r, name: r.Name || '', company: r.Company || '', email: r.Email || '', phone: r.Phone || '', address: r.Address || '', notes: r.Notes || '', archived: r.Status === 'Archived' }; });
+    var n = 0;
+    function absorb(name, company, email, phone) {
+      if (!name && !email && !phone) return;
+      for (var i = 0; i < list.length; i++) if (custMatches(list[i], email, phone, name)) return;
+      list.push({ id: 'v' + (n++), saved: false, name: name || email || phone, company: company || '', email: email || '', phone: phone || '', address: '', notes: '' });
+    }
+    (state.quotations || []).forEach(function (q) { absorb(q.Customer_Name, q.Customer_Company, q.Customer_Email, q.Customer_Phone); });
+    (state.requests || []).forEach(function (r) { absorb(r.Name, r.Company, r.Email, r.Phone_WhatsApp); });
+    list.sort(function (a, b) { return lc(a.name) < lc(b.name) ? -1 : 1; });
+    return list;
+  }
+  function historyFor(c) {
+    var quotes = (state.quotations || []).filter(function (q) { return custMatches(c, q.Customer_Email, q.Customer_Phone, q.Customer_Name); });
+    var reqs = (state.requests || []).filter(function (r) { return custMatches(c, r.Email, r.Phone_WhatsApp, r.Name); });
+    return { quotes: quotes, requests: reqs };
+  }
+  function renderCustomers() {
+    var wrap = document.getElementById('customer-list'); if (!wrap) return; wrap.textContent = '';
+    var q = lc(document.getElementById('customer-search').value);
+    var all = buildCustomers();
+    var pick = document.getElementById('quote-customer-pick');
+    if (pick) { pick.textContent = ''; var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Start from a customer…'; pick.appendChild(o0); all.forEach(function (c) { var o = document.createElement('option'); o.value = c.id; o.textContent = c.name + (c.company ? ' · ' + c.company : ''); pick.appendChild(o); }); }
+    var rows = all.filter(function (c) { return [c.name, c.company, c.email, c.phone].join(' ').toLowerCase().indexOf(q) !== -1; });
+    if (!rows.length) { wrap.innerHTML = '<div class="empty">No customers yet. Add one, or they appear automatically from requests and quotations.</div>'; }
+    rows.forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'customer-item' + (state.selectedCustomer === c.id ? ' selected' : '');
+      var s1 = document.createElement('strong'); s1.textContent = c.name + (c.saved ? '' : '  · not saved yet');
+      var s2 = document.createElement('span'); s2.textContent = [c.company, c.phone, c.email].filter(Boolean).join(' · ') || 'No contact details';
+      b.appendChild(s1); b.appendChild(s2);
+      b.addEventListener('click', function () { state.selectedCustomer = c.id; renderCustomers(); });
+      wrap.appendChild(b);
+    });
+    var sel = all.filter(function (c) { return c.id === state.selectedCustomer; })[0];
+    renderCustomerDetail(sel || null);
+  }
+  function renderCustomerDetail(c) {
+    var box = document.getElementById('customer-detail'); box.textContent = '';
+    if (!c) { box.innerHTML = '<div class="empty">Select a customer to see their full history.</div>'; return; }
+    var h = historyFor(c);
+    var paid = 0, open = 0;
+    h.quotes.forEach(function (q) { if (q.Payment_Status === 'Paid') paid += num(q.Amount_Paid || q.Total); else if (q.Accepted_At) open += num(q.Total); });
+    var title = document.createElement('h3'); title.textContent = c.name; box.appendChild(title);
+    var meta = document.createElement('div'); meta.className = 'request-meta'; meta.textContent = [c.company, c.phone, c.email, c.address].filter(Boolean).join(' · '); box.appendChild(meta);
+    if (c.notes) { var nt = document.createElement('p'); nt.className = 'request-message'; nt.textContent = 'Notes: ' + c.notes; box.appendChild(nt); }
+    var stats = document.createElement('div'); stats.className = 'cust-stats';
+    [['Requests', h.requests.length], ['Quotations', h.quotes.length], ['Total paid', fmt(paid)]].forEach(function (s) { var d = document.createElement('div'); var a = document.createElement('span'); a.textContent = s[0]; var b = document.createElement('strong'); b.textContent = s[1]; d.appendChild(a); d.appendChild(b); stats.appendChild(d); });
+    box.appendChild(stats);
+    if (open > 0) { var ow = document.createElement('p'); ow.className = 'request-meta'; ow.textContent = 'Invoiced and unpaid: ' + fmt(open); box.appendChild(ow); }
+    var acts = document.createElement('div'); acts.className = 'cust-actions';
+    function btn(text, cls, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 'button small ' + cls; b.textContent = text; b.addEventListener('click', fn); acts.appendChild(b); }
+    btn('New quotation', 'primary', function () { startBlankQuote(c); });
+    btn(c.saved ? 'Edit details' : 'Save to customers', 'ghost', function () { openCustomerForm(c); });
+    btn('WhatsApp', 'ghost', function () {
+      var ph = normalizeWhatsAppNumber(c.phone); if (!ph) { showMessage('No valid WhatsApp number saved for this customer.', 'error'); return; }
+      window.open('https://wa.me/' + ph + '?text=' + encodeURIComponent('Hi ' + c.name + ', thank you for choosing ProEase Labs. '), '_blank');
+    });
+    if (c.email) btn('Email', 'ghost', function () { window.location.href = 'mailto:' + encodeURIComponent(c.email); });
+    box.appendChild(acts);
+    var items = [];
+    h.requests.forEach(function (r) { items.push({ t: new Date(r.Timestamp).getTime() || 0, kind: 'request', r: r }); });
+    h.quotes.forEach(function (q) { items.push({ t: new Date(q.Created_At).getTime() || 0, kind: 'quote', q: q }); });
+    items.sort(function (a, b) { return b.t - a.t; });
+    var hd = document.createElement('h3'); hd.textContent = 'History'; hd.style.fontSize = '13px'; box.appendChild(hd);
+    if (!items.length) { var em = document.createElement('div'); em.className = 'empty'; em.textContent = 'No history yet. Create a quotation to start one.'; box.appendChild(em); }
+    items.forEach(function (it) {
+      var row = document.createElement('div'); row.className = 'history-item';
+      var left = document.createElement('div'); var s = document.createElement('strong'); var sm = document.createElement('small');
+      var act = document.createElement('div'); act.className = 'actions';
+      function ab(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); act.appendChild(b); }
+      if (it.kind === 'request') {
+        s.textContent = 'Request ' + (it.r.Reference || '') + ' · ' + (it.r.Status || 'New');
+        sm.textContent = [it.r.Timestamp, it.r.Inquiry_Category, it.r.Selected_Product].filter(Boolean).join(' · ');
+        ab('Quote this', function () { startQuote(it.r); });
+      } else {
+        var q = it.q, items2 = []; try { items2 = JSON.parse(q.Line_Items_JSON || '[]'); } catch (ignore) {}
+        s.textContent = q.Quote_ID + ' · ' + fmt(q.Total) + ' · ' + (q.Payment_Status || q.Status || 'Draft');
+        sm.textContent = [String(q.Created_At || '').slice(0, 10), items2.map(function (l) { return l.description; }).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+        ab('Open', function () { openQuote(q); });
+        ab('WhatsApp', function () { whatsappSaved(q); });
+        if (q.Payment_Status !== 'Paid') ab('Record payment', function () { showView('payments'); openPayRecord(q); });
+      }
+      left.appendChild(s); left.appendChild(sm); row.appendChild(left); row.appendChild(act); box.appendChild(row);
+    });
+  }
+  function openCustomerForm(c) {
+    var f = document.getElementById('customer-form'); f.hidden = false;
+    document.getElementById('customer-form-title').textContent = c && c.saved ? 'Edit customer' : (c ? 'Save customer' : 'Add a customer');
+    document.getElementById('cust-id').value = c && c.saved ? c.id : '';
+    document.getElementById('cust-name').value = c ? c.name : '';
+    document.getElementById('cust-company').value = c ? c.company : '';
+    document.getElementById('cust-email').value = c ? c.email : '';
+    document.getElementById('cust-phone').value = c ? c.phone : '';
+    document.getElementById('cust-address').value = c ? c.address : '';
+    document.getElementById('cust-notes').value = c ? c.notes : '';
+    f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function submitCustomer(ev) {
+    ev.preventDefault();
+    var btn = this.querySelector('[type="submit"]'); btn.disabled = true;
+    post('adminCustomerSave', { customer: { Customer_ID: document.getElementById('cust-id').value, Name: document.getElementById('cust-name').value.trim(), Company: document.getElementById('cust-company').value.trim(), Email: document.getElementById('cust-email').value.trim(), Phone: document.getElementById('cust-phone').value.trim(), Address: document.getElementById('cust-address').value.trim(), Notes: document.getElementById('cust-notes').value.trim() } })
+      .then(function (r) { showMessage('Customer saved.', 'success'); document.getElementById('customer-form').hidden = true; state.selectedCustomer = r.customer && r.customer.Customer_ID; loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); })
+      .then(function () { btn.disabled = false; });
+  }
+  function startBlankQuote(c) {
+    startQuote({ Name: c ? c.name : '', Company: c ? c.company : '', Email: c ? c.email : '', Phone_WhatsApp: c ? c.phone : '' });
+    document.getElementById('request-reference').value = '';
+    document.getElementById('quote-context').textContent = c ? 'Direct quotation for ' + c.name + ' (outside the website)' : 'New direct quotation (outside the website)';
+    state.lines = [{ description: '', quantity: 1, unitPrice: 0 }]; renderLines();
+    document.getElementById('customer-name').focus();
   }
 
   loginForm.addEventListener('submit', function (ev) {
@@ -728,11 +887,18 @@
   document.getElementById('pay-record').addEventListener('submit', submitPayRecord);
   document.getElementById('pay-cancel').addEventListener('click', function () { document.getElementById('pay-record').hidden = true; payTarget = null; });
   document.querySelectorAll('.admin-nav-link').forEach(function (link) {
-    link.addEventListener('click', function () {
-      document.querySelectorAll('.admin-nav-link').forEach(function (item) { item.classList.remove('active'); });
-      link.classList.add('active');
-    });
+    link.addEventListener('click', function (ev) { ev.preventDefault(); showView(link.getAttribute('data-view-link') || 'overview'); });
   });
+  document.getElementById('new-quote').addEventListener('click', function () { startBlankQuote(null); });
+  document.getElementById('quote-customer-pick').addEventListener('change', function () {
+    var c = buildCustomers().filter(function (x) { return x.id === document.getElementById('quote-customer-pick').value; })[0];
+    if (c) startBlankQuote(c);
+    document.getElementById('quote-customer-pick').value = '';
+  });
+  document.getElementById('customer-search').addEventListener('input', renderCustomers);
+  document.getElementById('new-customer').addEventListener('click', function () { openCustomerForm(null); });
+  document.getElementById('cancel-customer').addEventListener('click', function () { document.getElementById('customer-form').hidden = true; });
+  document.getElementById('customer-form').addEventListener('submit', submitCustomer);
   document.getElementById('new-project').addEventListener('click', function () { resetProjectForm(); openProjectForm(); });
   document.getElementById('cancel-project').addEventListener('click', resetProjectForm);
   document.getElementById('project-form').addEventListener('submit', function (ev) {
