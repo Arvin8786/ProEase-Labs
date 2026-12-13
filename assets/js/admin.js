@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var config = window.PROEASE_CONFIG || {};
-  var state = { token: '', role: '', adminVersion: 0, requests: [], products: [], projects: [], features: [], users: [], quotations: [], lines: [], quoteId: '', currency: 'MYR', previewUrl: '' };
+  var state = { token: '', role: '', adminVersion: 0, requests: [], products: [], projects: [], features: [], users: [], quotations: [], lines: [], quoteId: '', currency: 'MYR', previewUrl: '', inquiryCategories: [], enquiryChannels: [] };
   var loginWrap = document.getElementById('login-wrap');
   var workspace = document.getElementById('admin-workspace');
   var loginForm = document.getElementById('login-form');
@@ -107,6 +107,8 @@
       state.customers = data.customers || [];
       state.intakeRequests = data.intakeRequests || [];
       state.intakeQuestions = data.intakeQuestions || [];
+      state.inquiryCategories = data.inquiryCategories || [];
+      state.enquiryChannels = data.enquiryChannels || [];
       state.currency = (data.company && data.company.currency) || 'MYR';
       document.getElementById('feature-price-label').childNodes[0].textContent = 'Default charge (' + (state.currency === 'MYR' ? 'RM' : state.currency) + ')';
       document.getElementById('metric-projects').textContent = state.projects.length;
@@ -334,6 +336,43 @@
     document.getElementById('request-search').value = reference;
     renderRequests(); showView('requests');
   }
+  /* ---- add an enquiry by hand (owner only; the server enforces it) ---- */
+  function fillSelect(id, values, placeholder) {
+    var sel = document.getElementById(id); sel.textContent = '';
+    if (placeholder) { var o0 = document.createElement('option'); o0.value = ''; o0.textContent = placeholder; sel.appendChild(o0); }
+    values.forEach(function (v) { var o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); });
+  }
+  function openEnquiryForm() {
+    var form = document.getElementById('enquiry-form');
+    if (!state.enquiryChannels.length) { showMessage('Update Code.gs in Apps Script to add enquiries by hand.', 'error'); return; }
+    form.reset();
+    fillSelect('enquiry-channel', state.enquiryChannels, 'Choose…');
+    fillSelect('enquiry-category', state.inquiryCategories, 'Choose…');
+    fillSelect('enquiry-product', (state.products || []).map(function (p) { return p.Product_Name; }).filter(Boolean).concat(['Custom Project']));
+    document.getElementById('enquiry-product').value = 'Custom Project';
+    form.hidden = false;
+    document.getElementById('enquiry-name').focus();
+  }
+  function saveEnquiry(ev) {
+    ev.preventDefault();
+    var button = document.getElementById('enquiry-save');
+    var v = function (id) { return document.getElementById(id).value.trim(); };
+    var enquiry = { name: v('enquiry-name'), company: v('enquiry-company'), email: v('enquiry-email'), phone: v('enquiry-phone'), channel: v('enquiry-channel'), category: v('enquiry-category'), product: v('enquiry-product'), plan: v('enquiry-plan'), message: v('enquiry-message'), notes: v('enquiry-notes') };
+    if (!enquiry.email && !enquiry.phone) { showMessage('Enter an email address or a WhatsApp / phone number.', 'error'); return; }
+    button.disabled = true; button.textContent = 'Saving…';
+    post('adminEnquiryAdd', { enquiry: enquiry }).then(function (res) {
+      document.getElementById('enquiry-form').hidden = true;
+      document.getElementById('request-status-filter').value = '';
+      document.getElementById('request-search').value = '';
+      showMessage('Enquiry ' + res.reference + ' added. Use Send intake form on it when you are ready.', 'success');
+      loadData();
+    }).catch(function (err) { showMessage(err.message, 'error'); })
+      .then(function () { button.disabled = false; button.textContent = 'Save enquiry'; });
+  }
+  document.getElementById('new-enquiry').addEventListener('click', openEnquiryForm);
+  document.getElementById('cancel-enquiry').addEventListener('click', function () { document.getElementById('enquiry-form').hidden = true; });
+  document.getElementById('enquiry-form').addEventListener('submit', saveEnquiry);
+
   function renderRequests() {
     var owner = state.role === 'owner';
     var rows = filteredRequests();
@@ -352,7 +391,7 @@
       statusBadge.textContent = r.Status || 'New';
       top.appendChild(identity); top.appendChild(statusBadge); card.appendChild(top);
       var detail = document.createElement('div'); detail.className = 'request-meta';
-      detail.textContent = [r.Inquiry_Category, r.Selected_Product, r.Selected_Plan, r.Email || r.Phone_WhatsApp, r.Timestamp].filter(Boolean).join(' · '); card.appendChild(detail);
+      detail.textContent = [/^Manual: /.test(r.Source_Page || '') ? r.Source_Page.replace(/^Manual: /, 'By hand · ') : '', r.Inquiry_Category, r.Selected_Product, r.Selected_Plan, r.Email || r.Phone_WhatsApp, r.Timestamp].filter(Boolean).join(' · '); card.appendChild(detail);
       if (r.Requested_Features) { var features = document.createElement('p'); features.className = 'request-features'; features.textContent = 'Requested features: ' + r.Requested_Features.split('|').map(function (v) { return v.trim(); }).filter(Boolean).join(' · '); card.appendChild(features); }
       if (r.Message_Requirements) { var note = document.createElement('p'); note.className = 'request-message'; note.textContent = r.Message_Requirements; card.appendChild(note); }
       appendEnquiryIntakes(card, r);

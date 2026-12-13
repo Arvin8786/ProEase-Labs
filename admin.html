@@ -165,7 +165,24 @@
       </section>
       <div class="workspace-grid">
         <section class="panel request-panel" id="request-panel" data-view="requests" aria-labelledby="requests-title">
-          <div class="panel-head"><div><span class="section-kicker">CUSTOMER INBOX</span><h2 id="requests-title">Requests</h2><p>Review, track and follow up on new enquiries.</p></div><div class="section-tools"><select id="request-status-filter" aria-label="Filter requests by status"><option value="">All request statuses</option><option>New</option><option>Contacted</option><option>Demo Scheduled</option><option>Quoted</option><option>Won</option><option>Lost</option></select><label class="search-label"><span class="sr-only">Search requests</span><input id="request-search" type="search" placeholder="Search requests"></label><button class="button ghost small" id="export-requests" type="button">Export CSV</button></div></div>
+          <div class="panel-head"><div><span class="section-kicker">CUSTOMER INBOX</span><h2 id="requests-title">Requests</h2><p>Review, track and follow up on new enquiries.</p></div><div class="section-tools"><select id="request-status-filter" aria-label="Filter requests by status"><option value="">All request statuses</option><option>New</option><option>Contacted</option><option>Demo Scheduled</option><option>Quoted</option><option>Won</option><option>Lost</option></select><label class="search-label"><span class="sr-only">Search requests</span><input id="request-search" type="search" placeholder="Search requests"></label><button class="button ghost small" id="export-requests" type="button">Export CSV</button><button class="button primary small" id="new-enquiry" type="button" data-owner-only>Add enquiry</button></div></div>
+          <form id="enquiry-form" class="project-form enquiry-form" hidden>
+            <div class="project-form-head"><h3>Add an enquiry by hand</h3><button class="button ghost small" id="cancel-enquiry" type="button">Cancel</button></div>
+            <p class="muted enquiry-form-help">For enquiries that came by phone, WhatsApp, walk-in and so on. It is saved to Enquiries_&amp;_Requests with its own reference, just like a website request.</p>
+            <div class="project-fields">
+              <label>Customer name<input id="enquiry-name" maxlength="120" required></label>
+              <label>Company<input id="enquiry-company" maxlength="160"></label>
+              <label>Email<input id="enquiry-email" type="email" maxlength="160" placeholder="Email or phone needed"></label>
+              <label>WhatsApp / phone<input id="enquiry-phone" type="tel" maxlength="40" placeholder="e.g. 0123456789"></label>
+              <label>Came in by<select id="enquiry-channel" required></select></label>
+              <label>Enquiry type<select id="enquiry-category" required></select></label>
+              <label>Product<select id="enquiry-product"></select></label>
+              <label>Plan<input id="enquiry-plan" maxlength="120" placeholder="Optional"></label>
+              <label class="project-notes">What they asked for<textarea id="enquiry-message" rows="3" maxlength="4000"></textarea></label>
+              <label class="project-notes">Follow-up note (internal)<textarea id="enquiry-notes" rows="3" maxlength="2000"></textarea></label>
+            </div>
+            <div class="project-actions"><button class="button primary" type="submit" id="enquiry-save">Save enquiry</button></div>
+          </form>
           <div class="request-list" id="request-list"><div class="empty">Sign in and refresh to load requests.</div></div>
         </section>
         <section class="panel payments-panel" id="payments-panel" data-view="payments" data-owner-only aria-labelledby="payments-title">

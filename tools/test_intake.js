@@ -415,4 +415,58 @@ t('an older Intake_Requests tab without Enquiry_Ref gets the column added on the
   assert.strictEqual(s.rows[0][col], 'Enquiry_Ref');
   assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
 });
+
+// --- adding an enquiry by hand (phone, WhatsApp, walk-in)
+const manual = (e, token) => admin('adminEnquiryAdd', { enquiry: Object.assign({ name: 'Phone Caller', phone: '012-345 6789', channel: 'Phone call', category: 'General', product: 'ProEase+', message: 'Called about POS' }, e || {}) }, token);
+const enqRow = ref => { const s = sheets['Enquiries_&_Requests']; const h = s.rows[0]; const r = s.rows.find(x => display(x[h.indexOf('Reference')]) === ref); return r && Object.fromEntries(h.map((k, i) => [k, rawCell(r[i])])); };
+t('the owner can add an enquiry by hand; it gets a PEL reference and a Manual source', () => {
+  const r = manual();
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(r.reference, /^PEL-\d{6}-[A-Z0-9]+$/);
+  const row = enqRow(r.reference);
+  assert.strictEqual(row.Source_Page, 'Manual: Phone call');
+  assert.strictEqual(row.Status, 'New');
+  assert.strictEqual(row.Selected_Product, 'ProEase+');
+  assert.strictEqual(row.Phone_WhatsApp, '012-345 6789');
+  assert.match(row.User_Agent, /admin console by Owner/);
+  const d = admin('adminData');
+  assert.ok(d.requests.some(q => q.Reference === r.reference));
+  assert.ok(d.enquiryChannels.includes('WhatsApp') && d.inquiryCategories.includes('General'));
+});
+t('a hand-added enquiry guards every field against formulas', () => {
+  const r = manual({ name: '=HYPERLINK("http://x","a")', company: '+SUM(1)', email: '', phone: '+60123456789', plan: '@x', message: '-2+3', notes: '=1+1' });
+  assert.ok(r.ok, JSON.stringify(r));
+  const row = enqRow(r.reference);
+  assert.strictEqual(row.Name, "'=HYPERLINK(\"http://x\",\"a\")");
+  assert.strictEqual(row.Company, "'+SUM(1)");
+  assert.strictEqual(row.Phone_WhatsApp, "'+60123456789");
+  assert.strictEqual(row.Selected_Plan, "'@x");
+  assert.strictEqual(row.Message_Requirements, "'-2+3");
+  assert.strictEqual(row.Follow_Up_Notes, "'=1+1");
+});
+t('a hand-added enquiry is checked like the website form', () => {
+  const before = sheets['Enquiries_&_Requests'].rows.length;
+  assert.match(manual({ email: '', phone: '' }).message, /email address or a WhatsApp/);
+  assert.match(manual({ channel: 'Carrier pigeon' }).message, /how the enquiry came in/);
+  assert.match(manual({ category: 'Not a category' }).message, /enquiry type/);
+  assert.match(manual({ name: 'A' }).message, /customer name/);
+  assert.match(manual({ email: 'not-an-email' }).message, /valid email/);
+  assert.strictEqual(sheets['Enquiries_&_Requests'].rows.length, before);
+});
+t('team accounts and signed-out callers cannot add enquiries', () => {
+  const before = sheets['Enquiries_&_Requests'].rows.length;
+  assert.strictEqual(manual({}, worker).error, 'FORBIDDEN');
+  assert.strictEqual(post({ action: 'adminEnquiryAdd', enquiry: { name: 'X Y', phone: '0123456789', channel: 'Phone call', category: 'General' } }).error, 'UNAUTHORIZED');
+  assert.strictEqual(sheets['Enquiries_&_Requests'].rows.length, before);
+});
+t('a hand-added enquiry can be sent an intake form like a website one', () => {
+  const ref = manual({ name: 'Walk In Wong', email: 'wong@x.test', channel: 'Walk-in', product: 'FL by Muhd Isa' }).reference;
+  const d = admin('adminData');
+  const e = d.requests.find(q => q.Reference === ref);
+  const p = Prefill.fromEnquiry(e, choices);
+  assert.deepStrictEqual([p.customerName, p.customerEmail, p.products.join()], ['Walk In Wong', 'wong@x.test', 'flbymuhdisa']);
+  const r = create({ customerName: p.customerName, customerEmail: p.customerEmail, customerPhone: p.customerPhone, products: p.products, enquiryRef: p.enquiryRef });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, ref);
+});
 console.log(pass + ' passed');

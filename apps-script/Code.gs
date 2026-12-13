@@ -198,7 +198,7 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage'].indexOf(action) !== -1 ||
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage', 'adminEnquiryAdd'].indexOf(action) !== -1 ||
     (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(action) !== -1);
 }
 
@@ -264,6 +264,8 @@ function adminAction_(body) {
       websiteFeatures: body.sessionRole === 'owner' ? websiteFeatureRows_(true) : [],
       projects: projects,
       company: cms.company,
+      inquiryCategories: cms.inquiryCategories || [],
+      enquiryChannels: MANUAL_ENQUIRY_CHANNELS_,
       quotations: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_QUOTES, 250) : [],
       customers: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_CUSTOMERS, 1000) : [],
       users: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_USERS, 500).map(publicUser_) : [],
@@ -277,6 +279,7 @@ function adminAction_(body) {
   if (body.action === 'adminUserSave') return saveWorker_(body.user || {});
   if (body.action === 'adminFeatureSave') return saveWebsiteFeature_(body.feature || {});
   if (body.action === 'adminRequestUpdate') return updateRequest_(body.request || {});
+  if (body.action === 'adminEnquiryAdd') return addManualEnquiry_(body.enquiry || {}, body);
   if (body.action === 'adminQuoteSave') return saveQuote_(body.quote || {});
   if (body.action === 'adminQuotePdf') {
     var pdfQuote = findQuote_(String(body.quoteId || ''));
@@ -392,6 +395,42 @@ function updateRequest_(input) {
   if (statusCol) sheet.getRange(row, statusCol).setValue(status);
   if (notesCol) sheet.getRange(row, notesCol).setValue(safeCell_(cleanText_(input.Follow_Up_Notes, 2000)));
   return { ok: true, Reference: reference, Status: status };
+}
+
+/** How a hand-logged enquiry reached you. Saved as Source_Page "Manual: <channel>". */
+var MANUAL_ENQUIRY_CHANNELS_ = ['Phone call', 'WhatsApp', 'Walk-in', 'Email', 'Social media', 'Referral', 'Event', 'Other'];
+
+/** Owner logs an enquiry by hand (phone, WhatsApp, walk-in...). Same tab, columns and PEL- reference as website ones. */
+function addManualEnquiry_(input, body) {
+  var lead = cleanLead_(input);
+  var channel = cleanText_(input.channel, 40);
+  if (MANUAL_ENQUIRY_CHANNELS_.indexOf(channel) === -1) throw new Error('Choose how the enquiry came in.');
+  if (lead.name.length < 2) throw new Error('Enter the customer name.');
+  if (!lead.email && !lead.phone) throw new Error('Enter an email address or a WhatsApp / phone number.');
+  if (lead.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(lead.email)) throw new Error('Enter a valid email address or leave it empty.');
+  if (lead.phone && !/^[+\d][\d\s\-()]{6,}$/.test(lead.phone)) throw new Error('Enter a valid phone number or leave it empty.');
+  var categories = getCms_(false).inquiryCategories || [];
+  if (categories.length && categories.indexOf(lead.category) === -1) throw new Error('Choose an enquiry type.');
+  if (!lead.category) throw new Error('Choose an enquiry type.');
+  var who = body.sessionRole === 'owner' ? 'Owner' : String(body.sessionEmail || 'Team');
+  var record = {
+    Timestamp: new Date(), Reference: '', Name: lead.name, Company: lead.company, Email: lead.email, Phone_WhatsApp: lead.phone,
+    Inquiry_Category: lead.category, Selected_Product: lead.product, Selected_Plan: lead.plan, Budget: lead.budget, Timeline: lead.timeline,
+    Requested_Features: '', Message_Requirements: lead.message, Source_Page: 'Manual: ' + channel, Referrer: '', UTM: '',
+    User_Agent: 'Added in admin console by ' + who, Status: 'New', Follow_Up_Notes: cleanText_(input.notes, 2000)
+  };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var sheet = getOrCreateTab_(CONFIG.TAB_ENQUIRIES, SEED.enquiryHeaders);
+    record.Reference = makeReference_();
+    while (findRowByValue_(sheet, 'Reference', record.Reference)) record.Reference = makeReference_();
+    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    sheet.appendRow(headers.map(function (h) { var v = record.hasOwnProperty(h) ? record[h] : ''; return (v instanceof Date) ? v : safeCell_(v); }));
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+  return { ok: true, reference: record.Reference };
 }
 
 function saveQuote_(input) {
