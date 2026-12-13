@@ -94,6 +94,7 @@
       [[l.description, ''], [String(l.quantity), 'num'], [money(l.unitPrice, qt.currency), 'num'], [money(l.amount, qt.currency), 'num']].forEach(function (c) {
         var td = document.createElement('td'); td.textContent = c[0]; if (c[1]) td.className = c[1]; tr.appendChild(td);
       });
+      if (l.note) { var small = document.createElement('small'); small.className = 'line-note'; small.textContent = l.note; tr.firstChild.appendChild(document.createElement('br')); tr.firstChild.appendChild(small); }
       body.appendChild(tr);
     });
     $('q-sub').textContent = money(qt.subtotal, qt.currency);

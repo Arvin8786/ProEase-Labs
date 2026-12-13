@@ -14,7 +14,7 @@
  * Script Properties. Run  ProEase CMS > Payments setup  once.
  */
 
-var PAY_OPEN_STATUSES_ = ['', 'Draft', 'Emailed', 'Sent', 'Invoiced', 'Quoted'];
+var PAY_OPEN_STATUSES_ = ['', 'Draft', 'Emailed', 'Sent', 'Shared on WhatsApp', 'Invoiced', 'Quoted'];
 var TOYYIB_LIVE_ = 'https://toyyibpay.com';
 var TOYYIB_SANDBOX_ = 'https://dev.toyyibpay.com';
 
@@ -149,10 +149,10 @@ function testDuitnowQr() {
 
 /* ------------------------------ quote model ---------------------------- */
 
-var PAY_COLUMNS_ = ['Accepted_At', 'Accepted_By', 'Invoice_No', 'Payment_Method', 'Payment_Status', 'Payment_Ref', 'Amount_Paid', 'Paid_At', 'Receipt_No', 'Toyyib_BillCode'];
+var PAY_COLUMNS_ = ['Accepted_At', 'Accepted_By', 'Invoice_No', 'Payment_Method', 'Payment_Status', 'Payment_Ref', 'Amount_Paid', 'Paid_At', 'Receipt_No', 'Toyyib_BillCode', 'Due_Date'];
 
 function loadQuote_(quoteId) {
-  var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
+  var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, typeof quoteHeaders_ === 'function' ? quoteHeaders_() : SEED.quoteHeaders);
   var row = findRowByValue_(sheet, 'Quote_ID', quoteId);
   if (!row) return null;
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
@@ -203,7 +203,7 @@ function payView_(quote) {
       customerName: quote.Customer_Name,
       company: quote.Customer_Company,
       currency: String(quote.Currency || 'MYR'),
-      lines: lineItems_(quote).map(function (l) { return { description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), amount: Number(l.amount) }; }),
+      lines: lineItems_(quote).map(function (l) { return { description: l.description, note: l.note || '', quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), amount: Number(l.amount) }; }),
       subtotal: amountNumber_(quote.Subtotal),
       discountAmount: amountNumber_(quote.Discount_Amount),
       discountReason: quote.Discount_Reason || '',
@@ -214,6 +214,7 @@ function payView_(quote) {
       expired: state === 'expired'
     },
     invoiceNo: quote.Invoice_No || '',
+    dueOn: quote.Accepted_At ? formatDate_(new Date(invoiceDueYmd_(quote) + 'T12:00:00+08:00')) : '',
     acceptedAt: quote.Accepted_At ? formatDate_(asDate_(quote.Accepted_At)) : '',
     payment: { method: quote.Payment_Method || '', status: quote.Payment_Status || '', reference: quote.Payment_Ref || '', paidAt: quote.Paid_At ? formatDate_(asDate_(quote.Paid_At)) : '', receiptNo: quote.Receipt_No || '' },
     methods: {
@@ -244,6 +245,7 @@ function payAccept_(quote, body) {
         Accepted_At: new Date().toISOString(),
         Accepted_By: safeCell_(name),
         Invoice_No: 'INV-' + quote.Quote_ID,
+        Due_Date: "'" + invoiceDueOnAccept_(),
         Status: 'Accepted'
       });
       fresh = true;
@@ -251,6 +253,7 @@ function payAccept_(quote, body) {
   } finally { lock.releaseLock(); }
   quote = loadQuote_(quote.Quote_ID);
   if (fresh) {
+    afterAccepted_(quote);
     payNotifyOwner_('Quotation accepted: ' + quote.Quote_ID, name + ' accepted ' + quote.Quote_ID + ' (' + payMoney_(quote, amountDue_(quote)) + '). An invoice is now available on their payment page.');
     payEmailCustomer_(quote, 'invoice');
   }
@@ -325,6 +328,7 @@ function payDuitnowClaim_(quote, body) {
     updateQuoteFields_(quote.Quote_ID, { Payment_Method: 'DuitNow QR', Payment_Status: 'Pending Verification', Payment_Ref: safeCell_(ref + (payer ? ' (' + payer + ')' : '')), Status: 'Payment Submitted' });
   } finally { lock.releaseLock(); }
   quote = loadQuote_(quote.Quote_ID);
+  logPayment_(quote, 'Claim to verify', { by: 'Customer' });
   payNotifyOwner_('Verify DuitNow payment: ' + quote.Quote_ID, quote.Customer_Name + ' says they paid ' + payMoney_(quote, amountDue_(quote)) + ' by DuitNow QR.\nReference they entered: ' + ref + (payer ? '\nPayer name: ' + payer : '') + '\n\nCheck your bank statement, then in the admin console open the quotation and choose "Confirm payment" (or "Reject" if you cannot find it).');
   return payView_(quote);
 }
@@ -454,6 +458,8 @@ function markPaid_(quoteId, info) {
   quote = loadQuote_(quoteId);
   if (changed) {
     if (quote.Request_Reference) setRequestStatus_(quote.Request_Reference, 'Won');
+    logPayment_(quote, 'Paid', { by: info.by || (/toyyib|fpx/i.test(String(quote.Payment_Method)) ? 'ToyyibPay' : 'Owner') });
+    if (typeof syncCustomerForQuote_ === 'function') syncCustomerForQuote_(quoteId, 'Paid invoice');
     payNotifyOwner_('Payment received: ' + quote.Quote_ID, payMoney_(quote, amountNumber_(quote.Amount_Paid)) + ' via ' + quote.Payment_Method + ' from ' + quote.Customer_Name + '.\nReceipt ' + quote.Receipt_No + ' has been issued.');
     if (!info.quiet) payEmailCustomer_(quote, 'receipt');
   }
@@ -490,7 +496,7 @@ function adminConfirmPayment_(body) {
     if (paidAt.getTime() > Date.now() + 86400000) throw new Error('Payment date cannot be in the future.');
   }
   var fields = {};
-  if (!quote.Accepted_At) { fields.Accepted_At = new Date().toISOString(); fields.Accepted_By = 'Recorded by admin'; }
+  if (!quote.Accepted_At) { fields.Accepted_At = new Date().toISOString(); fields.Accepted_By = 'Recorded by admin'; fields.Due_Date = "'" + invoiceDueOnAccept_(); }
   if (!quote.Invoice_No) fields.Invoice_No = 'INV-' + quote.Quote_ID;
   if (Object.keys(fields).length) updateQuoteFields_(quote.Quote_ID, fields);
   var method = cleanText_(body.method, 40) || quote.Payment_Method || 'Bank transfer';
@@ -507,6 +513,7 @@ function adminResetPayment_(quoteId) {
     Payment_Status: '', Payment_Method: '', Payment_Ref: '', Amount_Paid: '', Paid_At: '', Receipt_No: '',
     Status: quote.Accepted_At ? 'Accepted' : 'Emailed'
   });
+  logPayment_(quote, 'Reset to unpaid', { by: 'Owner', amount: '' });
   return { ok: true, message: 'Payment status reset to unpaid.' };
 }
 
@@ -515,7 +522,101 @@ function adminRejectPayment_(quoteId) {
   if (!quote) throw new Error('Quotation not found.');
   if (String(quote.Payment_Status) === 'Paid') throw new Error('This quotation is already paid.');
   updateQuoteFields_(quote.Quote_ID, { Payment_Status: '', Payment_Ref: '', Status: 'Accepted' });
+  logPayment_(quote, 'Claim rejected', { by: 'Owner' });
   return { ok: true, message: 'Payment claim cleared. The customer can submit it again.' };
+}
+
+/* ------------------------------ acceptance by the owner ---------------- */
+
+/**
+ * The customer said yes outside the payment page (WhatsApp, email, a call): the owner records it.
+ * Same result as accepting online (invoice number, due date, request marked Won), but no email is sent.
+ */
+function adminMarkAccepted_(body) {
+  var quoteId = String(body.quoteId || '');
+  var who = cleanText_(body.acceptedBy, 120);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  var quote;
+  try {
+    quote = loadQuote_(quoteId);
+    if (!quote) throw new Error('Quotation not found.');
+    if (quote.Accepted_At) return { ok: true, message: quoteId + ' was already accepted.', quote: null };
+    if (String(quote.Status) === 'Cancelled' || String(quote.Status) === 'Declined') throw new Error('This quotation is closed. Create a new one instead.');
+    if (amountDue_(quote) <= 0) throw new Error('This quotation has no amount to invoice.');
+    updateQuoteFields_(quoteId, {
+      Accepted_At: new Date().toISOString(),
+      Accepted_By: safeCell_('Owner, for ' + (who || String(quote.Customer_Name || 'the customer'))),
+      Invoice_No: 'INV-' + quoteId,
+      Due_Date: "'" + invoiceDueOnAccept_(),
+      Status: 'Accepted'
+    });
+  } finally { lock.releaseLock(); }
+  quote = loadQuote_(quoteId);
+  afterAccepted_(quote, 'Owner');
+  return { ok: true, message: quoteId + ' marked as accepted. Invoice ' + quote.Invoice_No + ' is due ' + formatDate_(new Date(invoiceDueYmd_(quote) + 'T12:00:00+08:00')) + '. It is now under New project requests.' };
+}
+
+/** Shared by online and owner acceptance: the request is Won and the customer type is refreshed. */
+function afterAccepted_(quote, by) {
+  logPayment_(quote, 'Invoice issued', { by: by || 'Customer' });
+  try { if (quote.Request_Reference) setRequestStatus_(String(quote.Request_Reference), 'Won'); } catch (ignore) {}
+  if (typeof syncCustomerForQuote_ === 'function') syncCustomerForQuote_(quote.Quote_ID, 'Accepted quotation');
+}
+
+/* ------------------------------ due dates ------------------------------ */
+
+function invoiceDueDays_() {
+  var n = Math.floor(Number((payCompany_() || {}).invoice_due_days));
+  return isFinite(n) && n >= 0 && n <= 365 ? n : 7;
+}
+function invoiceDueOnAccept_() { return addDaysYmd_(ymdKL_(new Date()), invoiceDueDays_()); }
+
+/**
+ * Due date (yyyy-MM-dd) of a quote's invoice. Due_Date is set when it is accepted. Invoices accepted
+ * before due dates existed keep the "pay by" date already printed on them (the quotation's valid-until date).
+ */
+function invoiceDueYmd_(quote) {
+  var due = normYmd_(quote.Due_Date instanceof Date ? ymdKL_(quote.Due_Date) : quote.Due_Date);
+  if (due) return due;
+  return ymdKL_(new Date(quoteExpiry_(quote).getTime() - 3600000));
+}
+
+/* ------------------------------ payment ledger ------------------------- */
+
+var PAYMENT_TAB_ = 'Payments';
+var PAYMENT_LEDGER_HEADERS_ = ['Payment_ID', 'Recorded_At', 'Event', 'Quote_ID', 'Invoice_No', 'Receipt_No', 'Customer_ID', 'Customer_Name', 'Method', 'Amount', 'Reference', 'Paid_At', 'Recorded_By'];
+
+/** One row per payment event, kept apart from Quotations. Never throws. */
+function logPayment_(quote, event, extra) {
+  try {
+    var x = extra || {};
+    var sheet = getOrCreateTab_(PAYMENT_TAB_, PAYMENT_LEDGER_HEADERS_);
+    appendObject_(sheet, {
+      Payment_ID: 'PAY-' + Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyMMdd') + '-' + Math.random().toString(36).slice(2, 7).toUpperCase(),
+      Recorded_At: new Date(), Event: event, Quote_ID: quote.Quote_ID, Invoice_No: quote.Invoice_No || '', Receipt_No: event === 'Paid' ? (quote.Receipt_No || '') : '',
+      Customer_ID: quote.Customer_ID || '', Customer_Name: quote.Customer_Name || '', Method: quote.Payment_Method || '',
+      Amount: x.amount != null ? x.amount : (event === 'Paid' ? amountNumber_(quote.Amount_Paid || quote.Total) : amountNumber_(quote.Total)),
+      Reference: quote.Payment_Ref || '', Paid_At: event === 'Paid' ? (asDate_(quote.Paid_At) || '') : '', Recorded_By: x.by || ''
+    });
+  } catch (ignore) {}
+}
+
+/** Creates the Payments tab and copies in payments recorded before it existed. Returns a short summary. */
+function setupPaymentLedger_() {
+  var sheet = getOrCreateTab_(PAYMENT_TAB_, PAYMENT_LEDGER_HEADERS_);
+  var logged = {};
+  sheetObjects_(PAYMENT_TAB_, 20000).forEach(function (r) { logged[r.Quote_ID + '|' + r.Event] = true; });
+  var added = 0;
+  sheetObjects_(CONFIG.TAB_QUOTES, 5000).reverse().forEach(function (q) {
+    if (String(q.Accepted_At || '').trim() && !logged[q.Quote_ID + '|Invoice issued']) { logPayment_(q, 'Invoice issued', { by: 'Copied from Quotations' }); added++; }
+    var event = q.Payment_Status === 'Paid' ? 'Paid' : (q.Payment_Status === 'Pending Verification' ? 'Claim to verify' : '');
+    if (!event || logged[q.Quote_ID + '|' + event]) return;
+    logPayment_(q, event, { by: 'Copied from Quotations' });
+    added++;
+  });
+  sheet.setFrozenRows(1);
+  return added ? added + ' earlier invoices and payments copied to the Payments tab.' : 'Payments tab ready.';
 }
 
 
@@ -562,14 +663,51 @@ function customerMessage_(quote, kind, channel) {
   return out.join('\n');
 }
 
+var FOLLOWUP_MESSAGE_DEFAULT_ = 'Hi {first_name}, just following up on our quotation {quote_no} for {total} from {brand}. Do you have any questions, or would you like any changes? When you are ready, you can accept it here: {link}\n\nRelated documents: {documents}. Valid until {valid_until}.';
+var PAYMENT_REMINDER_DEFAULT_ = 'Hi {first_name}, a friendly reminder from {brand} that invoice {invoice_no} for {total} is due on {due_date}. You can pay here: {link}\n\nRelated documents: {documents}. Thank you!';
+
+/** Quotation, invoice and request numbers that belong to this quote, for follow-up messages. */
+function relatedDocuments_(quote) {
+  var docs = ['quotation ' + quote.Quote_ID];
+  if (quote.Accepted_At || quote.Invoice_No) docs.push('invoice ' + (quote.Invoice_No || 'INV-' + quote.Quote_ID));
+  if (quote.Request_Reference) docs.push('request ' + String(quote.Request_Reference).replace(/^'/, ''));
+  return docs.join(', ');
+}
+
+/** Fills a follow-up template. kind: 'followup' (quote not accepted) or 'reminder' (invoice not paid). */
+function followUpText_(quote, kind, template, brand, link) {
+  var first = String(quote.Customer_Name || '').replace(/^'/, '').trim();
+  var values = {
+    first_name: first.split(/\s+/)[0] || 'there', name: first || 'there', brand: brand || 'ProEase Labs',
+    quote_no: quote.Quote_ID, invoice_no: quote.Invoice_No || 'INV-' + quote.Quote_ID, documents: relatedDocuments_(quote),
+    total: payMoney_(quote, amountNumber_(quote.Total)), link: link || '',
+    valid_until: formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000)),
+    due_date: formatDate_(new Date(invoiceDueYmd_(quote) + 'T12:00:00+08:00'))
+  };
+  var text = String(template || '').trim() || (kind === 'reminder' ? PAYMENT_REMINDER_DEFAULT_ : FOLLOWUP_MESSAGE_DEFAULT_);
+  text = text.replace(/\{(first_name|name|brand|quote_no|invoice_no|documents|total|link|valid_until|due_date)\}/g, function (_, k) { return values[k]; });
+  if (!link) text = text.replace(/[^.!?\n]*:\s*(?=\n|$)/g, '').replace(/\n{3,}/g, '\n\n');
+  return text.trim();
+}
+
 function adminQuoteMessage_(quoteId, kind) {
   var quote = loadQuote_(quoteId);
   if (!quote) throw new Error('Quotation not found. Save it first.');
+  if (kind === 'followup' || kind === 'reminder') {
+    var co = payCompany_() || {}, fu = customerForQuote_(quote);
+    var tpl = kind === 'reminder' ? co.whatsapp_payment_reminder_message : co.whatsapp_followup_message;
+    return { ok: true, kind: kind, text: followUpText_(quote, kind, tpl, paySettings_().brand, quoteLiveLink_(quote)),
+      phone: String(quote.Customer_Phone || '') || (fu && fu.Phone) || '', email: String(quote.Customer_Email || '') || (fu && fu.Email) || '', link: quoteLiveLink_(quote) };
+  }
   var st = String(quote.Payment_Status || '');
   var k = ['quotation', 'invoice', 'receipt'].indexOf(kind) > -1 ? kind : (st === 'Paid' ? 'receipt' : (quote.Accepted_At ? 'invoice' : 'quotation'));
   var customer = customerForQuote_(quote);
   var phone = String(quote.Customer_Phone || '') || (customer && customer.Phone) || '';
   var email = String(quote.Customer_Email || '') || (customer && customer.Email) || '';
+  // A draft opened in WhatsApp to send counts as sent, so it moves from Drafts to Sent in the console.
+  if (k === 'quotation' && phone && !quote.Accepted_At && String(quote.Status || 'Draft') === 'Draft') {
+    updateQuoteFields_(quote.Quote_ID, { Status: 'Shared on WhatsApp', Sent_At: new Date() });
+  }
   return { ok: true, kind: k, text: customerMessage_(quote, k, 'whatsapp'), phone: phone, email: email, link: quoteLiveLink_(quote) };
 }
 

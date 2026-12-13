@@ -109,3 +109,23 @@ The seeded product sections (ProEase+, BijakLearn, FL by Muhd Isa, Custom projec
 - **Print or download as PDF** on a request uses your browser's print dialog (choose Save as PDF).
 
 Run `node tools/test_intake.js` to test the intake logic against mocks, and `node tools/test_payments.js` for payments.
+
+## Customers, quotation stages and the Payments tab
+
+### Update the sheet script
+
+1. In Apps Script, replace `Code.gs`, `Payments.gs`, `Documents.gs` and `Intake.gs`, and add a new file `Customers.gs` (paste `apps-script/Customers.gs`).
+2. Run **setupSheets** once. It adds `Customer_ID` to `Enquiries_&_Requests`, `Quotations` and `Intake_Requests`, adds `Customer_Type`, `Accepted_Quotes`, `Sources` and `Last_Activity` to `Customers`, adds `Due_Date` to `Quotations`, creates the `Payments` tab (copying in earlier invoices and payments once), adds three `Company_Profile` keys, and gives everyone in your existing records a customer ID. Existing rows are not deleted or moved.
+3. **Deploy → Manage deployments → Edit → New version**.
+
+### How it works
+
+- **Customer IDs**: every enquiry (website or added by hand), fill-up form and quotation is matched to a customer by ID, then email, then phone (last 9 digits); name alone only joins people with no contact details. A new person gets the next `CUS-0001` style ID, stamped on the record. Empty details are filled in later; existing ones are never overwritten. **Update from records** on the Customers page does the same for older rows.
+- **Customer type**: Enquiry when they have only enquired (or only been sent a fill-up form link), Prospect once they fill in the form or are given a quotation, Customer after one accepted quotation, Repeating customer from the second.
+- **Name lookup**: typing a name in the quotation, Add enquiry, Send intake form or Add customer boxes lists matching saved customers; picking one fills their details and links the record to that customer ID.
+- **Quotations** shows drafts and sent quotations (filters: Drafts, Sent, Needs a follow-up, Expired, All). Sent means emailed or shared on WhatsApp. Each line can carry a note, shown on the quotation, invoice and payment page. **Mark as accepted** records an acceptance by phone or chat: it issues the invoice number and due date and sends nothing to the customer.
+- **New project requests** lists accepted quotations at the top with the invoice, due date, linked enquiry and fill-up forms, and each fill-up form has **Build quotation**.
+- **Payments** lists only accepted invoices, payment claims and paid receipts. Invoices that are unpaid and due tomorrow, today or overdue are marked red (default filter **Due soon or overdue**). The due date is set on acceptance: today plus `invoice_due_days` (default 7) in `Company_Profile`. Invoices accepted before this update keep the pay-by date already printed on them. Every invoice and payment event is also logged in the `Payments` tab.
+- **Follow-up and reminder messages**: sent quotations show how long they have waited (highlighted after 3 days) with **Follow up on WhatsApp**; unpaid invoices have **Payment reminder**. Both open WhatsApp with a message naming the related quotation, invoice and request numbers. Edit the wording in `Company_Profile` → `whatsapp_followup_message` and `whatsapp_payment_reminder_message` (placeholders `{first_name}`, `{name}`, `{brand}`, `{quote_no}`, `{invoice_no}`, `{documents}`, `{total}`, `{link}`, `{valid_until}`, `{due_date}`).
+
+Run `node tools/test_customers.js` for the customer list, stages, due dates, messages and the Payments tab.

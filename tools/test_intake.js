@@ -47,7 +47,7 @@ const ctx = {
       return f === 'yyMMdd' ? p.year.slice(2) + p.month + p.day : f === 'yyyy-MM-dd' ? `${p.year}-${p.month}-${p.day}` : `${p.day} ${mon} ${p.year}`; } }
 };
 vm.createContext(ctx);
-['Seed.gs', 'Code.gs', 'Documents.gs', 'Payments.gs', 'Intake.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
+['Seed.gs', 'Code.gs', 'Documents.gs', 'Payments.gs', 'Intake.gs', 'Customers.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
 const run = c => vm.runInContext(c, ctx);
 const post = (obj) => JSON.parse(run('(function(o){return doPost({postData:{contents:JSON.stringify(o)},parameter:{}}).text})')(obj));
 let pass = 0; const t = (name, fn) => { try { fn(); pass++; console.log('ok  ' + name); } catch (e) { console.log('FAIL ' + name + '\n   ' + (e && e.stack || e)); process.exitCode = 1; } };
@@ -409,11 +409,11 @@ t('team accounts cannot send an intake form from an enquiry', () => {
 t('an older Intake_Requests tab without the new columns gets them added on the next send', () => {
   const s = sheets['Intake_Requests'];
   const col = s.rows[0].indexOf('Enquiry_Ref');
-  assert.deepStrictEqual(s.rows[0].slice(col), ['Enquiry_Ref', 'Previous_ID', 'Prefill_JSON']);
+  assert.deepStrictEqual(s.rows[0].slice(col), ['Enquiry_Ref', 'Previous_ID', 'Prefill_JSON', 'Customer_ID']);
   s.rows.forEach(row => { row.length = col; });
   const r = create({ customerName: 'Legacy Tab', enquiryRef });
   assert.ok(r.ok, JSON.stringify(r));
-  assert.deepStrictEqual(s.rows[0].slice(col), ['Enquiry_Ref', 'Previous_ID', 'Prefill_JSON']);
+  assert.deepStrictEqual(s.rows[0].slice(col), ['Enquiry_Ref', 'Previous_ID', 'Prefill_JSON', 'Customer_ID']);
   assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
 });
 
