@@ -1,0 +1,36 @@
+/* ProEase Labs - customer intake form. Builds on pay.css (same brand look). Mobile first. */
+.intake-progress{display:grid;gap:8px}
+.intake-progress-text{display:flex;justify-content:space-between;gap:12px;font-size:.85rem;color:var(--muted)}
+.intake-progress-text span:last-child{color:var(--ink);font-weight:600;text-align:right}
+.intake-bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.intake-bar span{display:block;height:100%;width:0;background:var(--grad);transition:width .25s ease}
+.intake-card h2{margin-bottom:4px}
+.intake-fields{display:grid;gap:18px;margin-top:12px}
+.field{display:grid;gap:6px}
+.field>label,.field>legend{font-size:.95rem;font-weight:600;color:var(--ink)}
+.field fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}
+.field legend{padding:0;margin-bottom:6px}
+.req{color:var(--cyan);font-weight:700}
+.help{font-size:.85rem;color:var(--muted)}
+.field input:not([type=checkbox]):not([type=radio]),.field select,.field textarea{width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:#06142e;color:var(--ink);font:inherit;font-size:16px;min-height:50px}
+.field textarea{min-height:120px;resize:vertical}
+.field select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 20px) 50%,calc(100% - 14px) 50%;background-size:6px 6px;background-repeat:no-repeat;padding-right:40px}
+.field input:focus-visible,.field select:focus-visible,.field textarea:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.choice{display:flex;gap:12px;align-items:center;padding:12px 14px;min-height:52px;border:1px solid var(--line);border-radius:12px;background:#06142e;font-weight:400;font-size:1rem;color:var(--ink);cursor:pointer}
+.choice input{width:22px;height:22px;flex:none;accent-color:#22d3ee;margin:0}
+.choice:has(input:checked){border-color:rgba(34,211,238,.6);background:rgba(34,211,238,.08)}
+.field.has-error input,.field.has-error select,.field.has-error textarea,.field.has-error .choice{border-color:rgba(248,113,113,.7)}
+.field-error{font-size:.85rem;color:#fecaca}
+.intake-nav{display:flex;gap:10px;justify-content:space-between;margin-top:22px}
+.intake-nav .btn{flex:1}
+.intake-nav .btn.primary{flex:2}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.review-section{border-top:1px solid var(--line);padding:14px 0 4px;margin-top:10px}
+.review-section:first-child{border-top:0}
+.review-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.review-head h3{margin:0;font-size:1rem}
+.review-head button{background:none;border:0;color:var(--cyan);font:inherit;font-weight:600;cursor:pointer;min-height:44px;padding:0 6px}
+.review-section dl{margin:8px 0 0;display:grid;gap:8px}
+.review-section dt{font-size:.82rem;color:var(--muted)}
+.review-section dd{margin:0;white-space:pre-wrap;word-break:break-word}
+@media(min-width:620px){.intake-nav .btn{flex:0 0 auto;min-width:140px}.intake-nav{justify-content:flex-end}.intake-nav #back-btn,.intake-nav #review-back{margin-right:auto}}

@@ -70,3 +70,67 @@ Each quotation has a fixed **Valid until** date, set in the admin console (chang
 ## Linking a product to its live app
 
 In the `Products` tab, put the app's address in the **Preview_URL** column of that product's row (e.g. BijakTutor -> `https://bijaklearn-junior.onrender.com`, ProEase+ -> `https://proease-plus.onrender.com`). The product page then shows an **Open Live App** button (**View Prototype** when the Status is Prototype, **View Sample Website** for portfolio samples). It opens in a new tab. Changes appear within a few minutes; no code change or redeploy is needed.
+
+## Customer intake form (`intake.html`)
+
+A private, one-time form that collects a new customer's project details. You send the link from the admin console; the customer fills it in on their phone, one section at a time; the answers land in the sheet and in **New project requests**.
+
+### New tabs
+
+| Tab | What it holds |
+| --- | --- |
+| `Intake_Questions` | The questions. Columns: `Section`, `Order`, `Question_ID`, `Label`, `Type`, `Options`, `Required`, `Applies_To`, `Show_If`, `Help_Text`, `Visible`. |
+| `Intake_Requests` | One row per link: `Intake_ID` (INT-YYYY-NNN), `Token_Hash`, `Status`, `Created_At`, `Created_By`, `Expires_On`, customer name, email and WhatsApp, `Products`, `Answers_JSON`, `Submitted_At`, `Opened_At`, `Notes`, `Timeline_JSON`, `Enquiry_Ref` (the website request it was sent for, if any), `Previous_ID` (the earlier form an updated form replaces) and `Prefill_JSON` (the earlier answers copied into an updated form; cleared once it is sent back). Missing columns are added automatically on older tabs. |
+
+Editing questions:
+- `Type` is one of `text`, `textarea`, `select`, `multiselect`, `radio`, `checkbox`, `number`, `date`, `email`, `phone`, `link`.
+- `Options` are separated by ` | `. `Required` is TRUE or FALSE. Set `Visible` to FALSE to hide a question without deleting it. Change `Order` to move it; a section appears where its first question sits.
+- `Applies_To` blank means everyone. Otherwise list product slugs (from `Products`, `Project_Links`, or `custom` for Custom project), separated by ` | `.
+- `Show_If` shows a question only when an earlier answer matches, for example `q_staff > 30`, `q_country = Other`, `q_country != Malaysia`, `q_pp_modules contains Payroll`, `q_website is empty`. Join rules with `and`. Hidden questions are never required and their answers are not saved.
+- `Question_ID` must start with a letter and use only letters, numbers and `_`. Don't rename an ID after forms have been submitted, or old answers lose their label.
+- Edits go live within a few seconds (the cache clears on edit, or use **Publish changes now**).
+
+The seeded product sections (ProEase+, BijakLearn, FL by Muhd Isa, Custom project) are starting points: review the wording and options. Check that their `Applies_To` slugs match your `Products` sheet.
+
+### One-time setup
+
+1. Add `apps-script/Intake.gs` to your Apps Script project and replace `Code.gs` with the updated one.
+2. Run **ProEase CMS → Set up / repair tabs**. This creates `Intake_Requests` and `Intake_Questions` and seeds the questions only if that tab is empty.
+3. Optional: add `intake_page_url` to `Company_Profile` (for example `https://<you>.github.io/ProEase-Labs/intake.html`). Without it, links use `payment_page_url` with `payment.html` swapped for `intake.html`, or the address of the admin page.
+4. **Deploy → Manage deployments → Edit → New version** so the new actions go live. Authorise email again if asked.
+
+### How it works
+
+- **Send intake form** (owner only): customer name, email and/or WhatsApp number, one or more products or Custom project, and how many days the link is valid (default 14, up to 90). Then **Copy link**, **Send by email** or **WhatsApp** (opens a chat with a short greeting and the link).
+- **Reply on WhatsApp** (owner only): each request card opens WhatsApp (wa.me, no API) to the customer's number with a thank-you message you can edit before sending. Change the wording in `Company_Profile` → `whatsapp_reply_message` (added by **setupSheets**; placeholders `{first_name}`, `{name}`, `{reference}`, `{brand}`). The default lives in `Code.gs` (`WHATSAPP_REPLY_DEFAULT_`) and `assets/js/intake-prefill.js`. A request with no usable number shows a greyed **No WhatsApp number** button.
+- **Send fill-up form from a request** (owner only): each website request under **Requests** has its own **Send fill-up form** button. It opens the same form filled in from that request: name, email, WhatsApp and the product (matched to a `Products` slug by name or slug, otherwise **Custom project**). Edit anything before you create the link. The intake row stores the request's `Reference` in `Enquiry_Ref`, the request card shows the linked intake ID and status, and the intake detail has **Open enquiry**. If an open or submitted intake already exists for that request, the console asks before sending another.
+- **Add enquiry** (owner only, under **Requests**): log an enquiry that came by phone, WhatsApp, walk-in, email, social media, referral or an event. It is saved to `Enquiries_&_Requests` with a normal `PEL-` reference, `Source_Page` set to `Manual: <how it came in>` and `Status` New, so it gets the same **Send fill-up form** and **Build quotation** buttons. Needs the updated `Code.gs`.
+- **Send updated form** (owner only, on a submitted intake): creates a new one-time link with the customer's earlier answers already filled in (the consent tick is asked again), so they only change what is needed. The earlier record is kept with status `Superseded`, its link stays closed and it is hidden from the list unless you filter for it; the new record shows **Replaces** and the old one **Replaced by**. The earlier answers are only returned to the new, unused link and are removed from the row once it is sent back.
+- **Delete** (owner only): marks an intake `Deleted` (the row and any answers stay in the sheet), closes its link and hides it from the list and the request card. A fresh form can then be sent from the request; deleted forms are ignored by the "already sent" warning.
+- The link is `intake.html?i=<Intake_ID>&t=<token>`. The token is 64 random characters and only a salted hash is stored, so copy the link when it is shown. To send it again later, use **Make a replacement link**: the old link stops working at once, and the timeline records who did it and when.
+- The server checks the token on every call. Submitting saves the answers, marks the row Submitted and burns the token in one locked step. After that the link only shows "This form has been submitted and is now closed. Thank you." A second submit is refused. Expired links say so and offer your email and WhatsApp. You get an email for every submission.
+- Workers can read requests but cannot send, replace, edit or close them (enforced on the server). The public endpoint returns only what an open link needs and nothing after submission.
+- Spam and abuse: hidden honeypot field, double-tap guard, formula-safe answers, and about 10 wrong tokens for one request locks that request's link for 15 minutes.
+- **Print or download as PDF** on a request uses your browser's print dialog (choose Save as PDF).
+
+Run `node tools/test_intake.js` to test the intake logic against mocks, and `node tools/test_payments.js` for payments.
+
+## Customers, quotation stages and the Payments tab
+
+### Update the sheet script
+
+1. In Apps Script, replace `Code.gs`, `Payments.gs`, `Documents.gs` and `Intake.gs`, and add a new file `Customers.gs` (paste `apps-script/Customers.gs`).
+2. Run **setupSheets** once. It adds `Customer_ID` to `Enquiries_&_Requests`, `Quotations` and `Intake_Requests`, adds `Customer_Type`, `Accepted_Quotes`, `Sources` and `Last_Activity` to `Customers`, adds `Due_Date` to `Quotations`, creates the `Payments` tab (copying in earlier invoices and payments once), adds three `Company_Profile` keys, and gives everyone in your existing records a customer ID. Existing rows are not deleted or moved.
+3. **Deploy → Manage deployments → Edit → New version**.
+
+### How it works
+
+- **Customer IDs**: every enquiry (website or added by hand), fill-up form and quotation is matched to a customer by ID, then email, then phone (last 9 digits); name alone only joins people with no contact details. A new person gets the next `CUS-0001` style ID, stamped on the record. Empty details are filled in later; existing ones are never overwritten. **Update from records** on the Customers page does the same for older rows.
+- **Customer type**: Enquiry when they have only enquired (or only been sent a fill-up form link), Prospect once they fill in the form or are given a quotation, Customer after one accepted quotation, Repeating customer from the second.
+- **Name lookup**: typing a name in the quotation, Add enquiry, Send intake form or Add customer boxes lists matching saved customers; picking one fills their details and links the record to that customer ID.
+- **Quotations** shows drafts and sent quotations (filters: Drafts, Sent, Needs a follow-up, Expired, All). Sent means emailed or shared on WhatsApp. Each line can carry a note, shown on the quotation, invoice and payment page. **Mark as accepted** records an acceptance by phone or chat: it issues the invoice number and due date and sends nothing to the customer.
+- **New project requests** lists accepted quotations at the top with the invoice, due date, linked enquiry and fill-up forms, and each fill-up form has **Build quotation**.
+- **Payments** lists only accepted invoices, payment claims and paid receipts. Invoices that are unpaid and due tomorrow, today or overdue are marked red (default filter **Due soon or overdue**). The due date is set on acceptance: today plus `invoice_due_days` (default 7) in `Company_Profile`. Invoices accepted before this update keep the pay-by date already printed on them. Every invoice and payment event is also logged in the `Payments` tab.
+- **Follow-up and reminder messages**: sent quotations show how long they have waited (highlighted after 3 days) with **Follow up on WhatsApp**; unpaid invoices have **Payment reminder**. Both open WhatsApp with a message naming the related quotation, invoice and request numbers. Edit the wording in `Company_Profile` → `whatsapp_followup_message` and `whatsapp_payment_reminder_message` (placeholders `{first_name}`, `{name}`, `{brand}`, `{quote_no}`, `{invoice_no}`, `{documents}`, `{total}`, `{link}`, `{valid_until}`, `{due_date}`).
+
+Run `node tools/test_customers.js` for the customer list, stages, due dates, messages and the Payments tab.

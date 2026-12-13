@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#071a35">
   <title>Admin Console — ProEase Labs</title>
   <link rel="icon" type="image/png" href="./assets/img/favicon.png">
-  <link rel="stylesheet" href="./assets/css/admin.css">
+  <link rel="stylesheet" href="./assets/css/admin.css?v=20261213b">
 </head>
 <body>
   <main class="shell">
@@ -65,6 +65,7 @@
         <a href="#customers-panel" data-view-link="customers" class="admin-nav-link" data-owner-only><span>☺</span>Customers</a>
         <a href="#quote-panel" data-view-link="quotations" class="admin-nav-link" data-owner-only><span>＄</span>Quotations</a>
         <a href="#payments-panel" data-view-link="payments" class="admin-nav-link" data-owner-only><span>✓</span>Payments</a>
+        <a href="#intake-panel" data-view-link="intake" class="admin-nav-link"><span>✎</span>New project requests</a>
         <a href="#projects-panel" data-view-link="projects" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
         <a href="#features-panel" data-view-link="features" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
         <a href="#users-panel" data-view-link="users" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
@@ -77,7 +78,7 @@
         <article class="metric"><span>Open requests</span><strong id="metric-open">—</strong><small>Need follow-up</small></article>
         <article class="metric"><span>Quotations</span><strong id="metric-quotes">—</strong><small>Saved in the database</small></article>
         <article class="metric"><span>Customers</span><strong id="metric-customers">—</strong><small>In your directory</small></article>
-        <article class="metric"><span>Payments to review</span><strong id="metric-pay-review">—</strong><small>Customer says paid</small></article>
+        <article class="metric"><span>Payments needing you</span><strong id="metric-pay-review">—</strong><small>Claims to check, invoices due in a day or overdue</small></article>
         <article class="metric"><span>Visible products</span><strong id="metric-products">—</strong><small>On your public catalogue</small></article>
       </section>
       <section class="panel projects-panel" id="projects-panel" data-view="projects" aria-labelledby="projects-title">
@@ -136,15 +137,58 @@
           <div class="project-actions"><button class="button primary" type="submit">Save worker</button></div>
         </form>
       </section>
+      <section class="panel intake-panel" id="intake-panel" data-view="intake" aria-labelledby="intake-title">
+        <div class="panel-head"><div><span class="section-kicker">PROJECT INTAKE</span><h2 id="intake-title">New project requests</h2><p>Send a private one-time form, then read every answer here. Quotations your customers accept also land here, ready to start. Questions come from the Intake_Questions tab.</p></div><div class="section-tools"><select id="intake-status-filter" aria-label="Filter by link status"><option value="">All statuses</option><option value="Quote accepted" data-owner-only>Quote accepted</option><option>Link sent</option><option>Submitted</option><option>Closed</option><option>Expired</option><option>Superseded</option><option>Deleted</option></select><select id="intake-product-filter" aria-label="Filter by product"><option value="">All products</option></select><input id="intake-search" type="search" aria-label="Search project requests" placeholder="Search name, business, ID"><button class="button primary small" id="new-intake" type="button" data-owner-only>Send intake form</button></div></div>
+        <form id="intake-form" class="project-form" hidden>
+          <div class="project-form-head"><h3>Send intake form</h3><button class="button ghost small" id="cancel-intake" type="button">Cancel</button></div>
+          <p class="intake-from-enquiry" id="intake-from-enquiry" role="status" hidden></p>
+          <div class="project-fields">
+            <label>Customer name<input id="intake-name" maxlength="120" required></label>
+            <label>Email<input id="intake-email" type="email" maxlength="160" placeholder="Email or WhatsApp needed"></label>
+            <label>WhatsApp number<input id="intake-phone" type="tel" maxlength="40" placeholder="e.g. 0123456789"></label>
+            <label>Link valid for (days)<input id="intake-days" type="number" min="1" max="90" value="14"></label>
+            <fieldset class="intake-products"><legend>Products the form is for</legend><div id="intake-product-options"></div></fieldset>
+            <label class="project-notes">Internal notes (not shown to the customer)<textarea id="intake-notes" rows="2" maxlength="2000"></textarea></label>
+            <label class="project-listing"><input id="intake-send-email" type="checkbox"> Email the link to the customer now</label>
+          </div>
+          <div class="project-actions"><button class="button primary" type="submit" id="intake-create">Create link</button></div>
+        </form>
+        <div id="intake-link-box" class="intake-link-box" hidden>
+          <p><strong>Link ready for <span id="intake-link-for"></span>.</strong> It works once. Copy it now: for safety only a scrambled copy is stored, so to send it again later make a replacement link.</p>
+          <input id="intake-link" readonly aria-label="Intake link">
+          <div class="quote-row-actions"><button type="button" class="button primary small" id="intake-copy">Copy link</button><button type="button" class="button ghost small" id="intake-email-btn">Send by email</button><button type="button" class="button whatsapp small" id="intake-wa">WhatsApp</button><button type="button" class="button ghost small" id="intake-link-close">Done</button></div>
+        </div>
+        <div class="customer-split">
+          <div class="customer-list" id="intake-list"><div class="empty">Sign in and refresh to load project requests.</div></div>
+          <div class="customer-detail intake-detail" id="intake-detail"><div class="empty">Select a request to see the answers.</div></div>
+        </div>
+      </section>
       <div class="workspace-grid">
         <section class="panel request-panel" id="request-panel" data-view="requests" aria-labelledby="requests-title">
-          <div class="panel-head"><div><span class="section-kicker">CUSTOMER INBOX</span><h2 id="requests-title">Requests</h2><p>Review, track and follow up on new enquiries.</p></div><div class="section-tools"><select id="request-status-filter" aria-label="Filter requests by status"><option value="">All request statuses</option><option>New</option><option>Contacted</option><option>Demo Scheduled</option><option>Quoted</option><option>Won</option><option>Lost</option></select><label class="search-label"><span class="sr-only">Search requests</span><input id="request-search" type="search" placeholder="Search requests"></label><button class="button ghost small" id="export-requests" type="button">Export CSV</button></div></div>
+          <div class="panel-head"><div><span class="section-kicker">CUSTOMER INBOX</span><h2 id="requests-title">Requests</h2><p>Review, track and follow up on new enquiries.</p></div><div class="section-tools"><select id="request-status-filter" aria-label="Filter requests by status"><option value="">All request statuses</option><option>New</option><option>Contacted</option><option>Demo Scheduled</option><option>Quoted</option><option>Won</option><option>Lost</option></select><label class="search-label"><span class="sr-only">Search requests</span><input id="request-search" type="search" placeholder="Search requests"></label><button class="button ghost small" id="export-requests" type="button">Export CSV</button><button class="button primary small" id="new-enquiry" type="button" data-owner-only>Add enquiry</button></div></div>
+          <form id="enquiry-form" class="project-form enquiry-form" hidden>
+            <div class="project-form-head"><h3>Add an enquiry by hand</h3><button class="button ghost small" id="cancel-enquiry" type="button">Cancel</button></div>
+            <p class="muted enquiry-form-help">For enquiries that came by phone, WhatsApp, walk-in and so on. It is saved to Enquiries_&amp;_Requests with its own reference, just like a website request.</p>
+            <div class="project-fields">
+              <label>Customer name<input id="enquiry-name" maxlength="120" required></label>
+              <label>Company<input id="enquiry-company" maxlength="160"></label>
+              <label>Email<input id="enquiry-email" type="email" maxlength="160" placeholder="Email or phone needed"></label>
+              <label>WhatsApp / phone<input id="enquiry-phone" type="tel" maxlength="40" placeholder="e.g. 0123456789"></label>
+              <label>Came in by<select id="enquiry-channel" required></select></label>
+              <label>Enquiry type<select id="enquiry-category" required></select></label>
+              <label>Product<select id="enquiry-product"></select></label>
+              <label>Plan<input id="enquiry-plan" maxlength="120" placeholder="Optional"></label>
+              <label class="project-notes">What they asked for<textarea id="enquiry-message" rows="3" maxlength="4000"></textarea></label>
+              <label class="project-notes">Follow-up note (internal)<textarea id="enquiry-notes" rows="3" maxlength="2000"></textarea></label>
+            </div>
+            <div class="project-actions"><button class="button primary" type="submit" id="enquiry-save">Save enquiry</button></div>
+          </form>
           <div class="request-list" id="request-list"><div class="empty">Sign in and refresh to load requests.</div></div>
         </section>
         <section class="panel payments-panel" id="payments-panel" data-view="payments" data-owner-only aria-labelledby="payments-title">
-          <div class="panel-head"><div><span class="section-kicker">FINANCE</span><h2 id="payments-title">Payments</h2><p>Review payments made outside ToyyibPay and record direct payments (bank transfer, cash, cheque) without the customer using the link.</p></div></div>
+          <div class="panel-head"><div><span class="section-kicker">FINANCE</span><h2 id="payments-title">Payments</h2><p>Invoices from accepted quotations and every payment against them. Unpaid invoices turn red 1 day before they are due. Record direct payments (bank transfer, cash, cheque) here too.</p></div></div>
           <div class="pay-toolbar">
-            <label>Show<select id="pay-filter"><option value="review">Needs review (customer says paid)</option><option value="unpaid">Awaiting payment</option><option value="manual">Paid · outside ToyyibPay</option><option value="toyyib">Paid · ToyyibPay</option><option value="all">All quotations</option></select></label>
+            <label>Show<select id="pay-filter"><option value="due">Due soon or overdue</option><option value="review">Needs review (customer says paid)</option><option value="unpaid">Awaiting payment</option><option value="manual">Paid · outside ToyyibPay</option><option value="toyyib">Paid · ToyyibPay</option><option value="all">All invoices and payments</option></select></label>
             <label>Search<input id="pay-search" type="search" placeholder="Quote, customer, reference"></label>
           </div>
           <div class="pay-summary" id="pay-summary"></div>
@@ -162,7 +206,7 @@
           <div class="quote-list" id="pay-list"><div class="empty">Sign in and refresh to load payments.</div></div>
         </section>
         <section class="panel customers-panel" id="customers-panel" data-view="customers" data-owner-only aria-labelledby="customers-title">
-          <div class="panel-head"><div><span class="section-kicker">CLIENT BOOK</span><h2 id="customers-title">Customers</h2><p>Everyone you serve, with their requests, quotations and payments in one place. Works for customers who ask outside the website too.</p></div><div class="section-tools"><input id="customer-search" type="search" placeholder="Search name, company, phone, email"><button class="button primary small" id="new-customer" type="button">+ Add customer</button></div></div>
+          <div class="panel-head"><div><span class="section-kicker">CLIENT BOOK</span><h2 id="customers-title">Customers</h2><p>Everyone you serve, each with a customer ID. Enquiries, intake forms and quotations add people here automatically: an Enquiry while they have only asked, a Prospect once they fill in a fill-up form or get a quotation, a Customer after their first accepted quotation, and a Repeating customer from the second.</p></div><div class="section-tools"><input id="customer-search" type="search" placeholder="Search name, ID, company, phone, email"><select id="customer-type-filter" aria-label="Filter by customer type"><option value="">All types</option><option>Enquiry</option><option>Prospect</option><option>Customer</option><option>Repeating customer</option></select><button class="button ghost small" id="rebuild-customers" type="button" title="Add anyone from enquiries, forms and quotations who is not in the list yet">Update from records</button><button class="button primary small" id="new-customer" type="button">+ Add customer</button></div></div>
           <form id="customer-form" class="project-form" hidden>
             <input id="cust-id" type="hidden">
             <div class="project-form-head"><h3 id="customer-form-title">Add a customer</h3><button class="button ghost small" id="cancel-customer" type="button">Cancel</button></div>
@@ -193,7 +237,7 @@
             </div>
             <div class="line-head"><div><h3>Charges</h3><p>Set each service, quantity and unit charge.</p></div><button class="button small ghost" id="add-line" type="button">+ Add line</button></div>
             <div id="catalog-row" class="catalog-row" hidden><label for="catalog-select">Add a product, plan or priced feature</label><div><select id="catalog-select"><option value="">Choose an item</option></select><button class="button small ghost" id="add-catalog" type="button">Add selected</button></div></div>
-            <div class="line-table-wrap"><table class="line-table"><thead><tr><th>Description</th><th>Qty</th><th>Unit charge (RM)</th><th>Line total</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="quote-lines"></tbody></table></div>
+            <div class="line-table-wrap"><table class="line-table"><thead><tr><th>Description and note</th><th>Qty</th><th>Unit charge (RM)</th><th>Line total</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody id="quote-lines"></tbody></table></div>
             <div class="discount-grid">
               <label>Discount type<select id="discount-type"><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></label>
               <label>Discount value<input id="discount-value" type="number" min="0" step="0.01" value="0"></label>
@@ -206,7 +250,7 @@
             <div class="quote-actions"><button class="button primary" id="save-quote" type="button">Save changes</button><button class="button ghost" id="view-quote" type="button" disabled>View quotation</button><button class="button ghost" id="download-pdf" type="button" disabled>Download quotation</button><button class="button ghost" id="download-invoice" type="button" disabled>Download invoice</button><button class="button ghost" id="create-receipt" type="button" disabled>Create receipt</button><button class="button ghost" id="send-email" type="button" disabled>Email quotation</button><button class="button ghost" id="copy-pay-link" type="button" disabled>Copy payment link</button><button class="button whatsapp" id="share-whatsapp" type="button" disabled>Share quotation</button></div>
             <p class="fine-print">Discounts above zero need a reason. Choose a product, plan or active website feature to add its saved price as an editable charge.</p>
           </form>
-          <div class="saved-quotes"><div class="saved-quotes-head"><h3>Recent quotations</h3><input id="quote-search" type="search" aria-label="Search quotations" placeholder="Search quotations"></div><div id="quote-list" class="quote-list"><div class="empty">No quotations loaded.</div></div></div>
+          <div class="saved-quotes"><div class="saved-quotes-head"><h3>Quotations</h3><select id="quote-stage-filter" aria-label="Show quotations"><option value="open">Drafts and sent</option><option value="draft">Drafts</option><option value="sent">Sent, waiting for the customer</option><option value="followup">Needs a follow-up</option><option value="expired">Expired, not accepted</option><option value="all">All, including accepted</option></select><input id="quote-search" type="search" aria-label="Search quotations" placeholder="Search quotations"></div><p class="fine-print" id="quote-list-note">Accepted quotations move to New project requests, and their invoices and payments to Payments.</p><div id="quote-list" class="quote-list"><div class="empty">No quotations loaded.</div></div></div>
         </section>
       </div>
       <footer class="console-foot">Quotation amounts are prepared from the sheet catalogue and your per-customer line edits. Review every quotation before sending.</footer>
@@ -216,7 +260,11 @@
       <dialog id="receipt-dialog" class="document-dialog receipt-dialog" aria-labelledby="receipt-title"><div class="document-dialog-head"><div><span class="section-kicker">PAYMENT RECORD</span><h2 id="receipt-title">Create a receipt</h2><p class="muted">Enter the payment received before generating a receipt.</p></div><button class="button ghost small" id="close-receipt-dialog" type="button">Close</button></div><form id="receipt-form"><div class="project-fields"><label>Amount received<input id="receipt-amount" type="number" min="0.01" step="0.01" required></label><label>Payment method<select id="receipt-method"><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Online payment</option><option>Other</option></select></label><label>Payment date<input id="receipt-date" type="date" required></label><label>Payment reference<input id="receipt-reference" maxlength="120" placeholder="Transaction reference (optional)"></label></div><div class="project-actions"><button class="button primary" type="submit">Generate receipt PDF</button></div></form></dialog>
     </section>
   </main>
-  <script src="./assets/js/config.js"></script>
-  <script src="./assets/js/admin.js"></script>
+  <!-- ?v= makes phones and browsers load the new files after each release instead of an old cached copy. -->
+  <script src="./assets/js/config.js?v=20261213b"></script>
+  <script src="./assets/js/intake-prefill.js?v=20261213b"></script>
+  <script src="./assets/js/billing.js?v=20261213b"></script>
+  <script src="./assets/js/customer-lookup.js?v=20261213b"></script>
+  <script src="./assets/js/admin.js?v=20261213b"></script>
 </body>
 </html>

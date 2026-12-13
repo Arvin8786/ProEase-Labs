@@ -51,6 +51,7 @@ function doGet(e) {
 function doPost(e) {
   var incoming = parseBody_(e);
   if (isPayAction_(incoming.action)) return payAction_(incoming);
+  if (typeof isIntakeAction_ === 'function' && isIntakeAction_(incoming.action)) return intakeAction_(incoming);
   if (!incoming.action && incoming.billcode) return toyyibCallback_(incoming);
   if (incoming.action === 'adminLogin') return adminLogin_(incoming);
   if (incoming.action === 'workerLogin') return workerLogin_(incoming);
@@ -84,8 +85,10 @@ function doPost(e) {
     var dupRef = cache.get(dupKey);
     if (dupRef) return json_({ ok: true, reference: dupRef, duplicate: true });
 
+    // Customer list first (its own lock); a problem there never stops the enquiry.
+    var customerId = typeof syncCustomer_ === 'function' ? syncCustomer_({ name: lead.name, company: lead.company, email: lead.email, phone: lead.phone, source: 'Website enquiry' }) : '';
     lock.waitLock(10000);
-    var sheet = getOrCreateTab_(CONFIG.TAB_ENQUIRIES, SEED.enquiryHeaders);
+    var sheet = getOrCreateTab_(CONFIG.TAB_ENQUIRIES, enquiryHeaders_());
     var reference = makeReference_();
     var now = new Date();
 
@@ -108,7 +111,8 @@ function doPost(e) {
       UTM: lead.utm,
       User_Agent: lead.userAgent,
       Status: 'New',
-      Follow_Up_Notes: ''
+      Follow_Up_Notes: '',
+      Customer_ID: customerId
     };
 
     // Write by header name so columns can be re-ordered or added in the sheet.
@@ -197,7 +201,8 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage'].indexOf(action) !== -1;
+  return ['adminQuoteMarkAccepted', 'adminCustomersRebuild', 'adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage', 'adminEnquiryAdd'].indexOf(action) !== -1 ||
+    (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(action) !== -1);
 }
 
 function workerLogin_(body) {
@@ -262,15 +267,22 @@ function adminAction_(body) {
       websiteFeatures: body.sessionRole === 'owner' ? websiteFeatureRows_(true) : [],
       projects: projects,
       company: cms.company,
+      inquiryCategories: cms.inquiryCategories || [],
+      enquiryChannels: MANUAL_ENQUIRY_CHANNELS_,
       quotations: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_QUOTES, 250) : [],
       customers: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_CUSTOMERS, 1000) : [],
-      users: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_USERS, 500).map(publicUser_) : []
+      users: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_USERS, 500).map(publicUser_) : [],
+      // Owner and team (read-only) both see intake requests. The token hash is never sent.
+      intakeRequests: typeof intakeAdminRows_ === 'function' ? intakeAdminRows_() : [],
+      intakeQuestions: typeof intakeQuestions_ === 'function' ? intakeQuestions_() : []
     };
   }
+  if (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return intakeAdminAction_(body);
   if (body.action === 'adminProjectSave') return saveProject_(body.project || {});
   if (body.action === 'adminUserSave') return saveWorker_(body.user || {});
   if (body.action === 'adminFeatureSave') return saveWebsiteFeature_(body.feature || {});
   if (body.action === 'adminRequestUpdate') return updateRequest_(body.request || {});
+  if (body.action === 'adminEnquiryAdd') return addManualEnquiry_(body.enquiry || {}, body);
   if (body.action === 'adminQuoteSave') return saveQuote_(body.quote || {});
   if (body.action === 'adminQuotePdf') {
     var pdfQuote = findQuote_(String(body.quoteId || ''));
@@ -285,6 +297,8 @@ function adminAction_(body) {
   if (body.action === 'adminQuoteRejectPayment') return adminRejectPayment_(body.quoteId);
   if (body.action === 'adminQuoteResetPayment') return adminResetPayment_(body.quoteId);
   if (body.action === 'adminCustomerSave') return saveCustomer_(body.customer || {});
+  if (body.action === 'adminCustomersRebuild') return rebuildCustomers_();
+  if (body.action === 'adminQuoteMarkAccepted') return adminMarkAccepted_(body);
   if (body.action === 'adminQuoteMessage') return adminQuoteMessage_(String(body.quoteId || ''), String(body.kind || ''));
   throw new Error('Unknown admin action.');
 }
@@ -388,16 +402,65 @@ function updateRequest_(input) {
   return { ok: true, Reference: reference, Status: status };
 }
 
+/** Default for Company_Profile whatsapp_reply_message (also the fallback in assets/js/intake-prefill.js). */
+var WHATSAPP_REPLY_DEFAULT_ = 'Hi {first_name}, thank you for contacting {brand} (ref {reference}). How can I help you?';
+
+/** How a hand-logged enquiry reached you. Saved as Source_Page "Manual: <channel>". */
+var MANUAL_ENQUIRY_CHANNELS_ = ['Phone call', 'WhatsApp', 'Walk-in', 'Email', 'Social media', 'Referral', 'Event', 'Other'];
+
+/** Owner logs an enquiry by hand (phone, WhatsApp, walk-in...). Same tab, columns and PEL- reference as website ones. */
+function addManualEnquiry_(input, body) {
+  var lead = cleanLead_(input);
+  var channel = cleanText_(input.channel, 40);
+  if (MANUAL_ENQUIRY_CHANNELS_.indexOf(channel) === -1) throw new Error('Choose how the enquiry came in.');
+  if (lead.name.length < 2) throw new Error('Enter the customer name.');
+  if (!lead.email && !lead.phone) throw new Error('Enter an email address or a WhatsApp / phone number.');
+  if (lead.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(lead.email)) throw new Error('Enter a valid email address or leave it empty.');
+  if (lead.phone && !/^[+\d][\d\s\-()]{6,}$/.test(lead.phone)) throw new Error('Enter a valid phone number or leave it empty.');
+  var categories = getCms_(false).inquiryCategories || [];
+  if (categories.length && categories.indexOf(lead.category) === -1) throw new Error('Choose an enquiry type.');
+  if (!lead.category) throw new Error('Choose an enquiry type.');
+  var who = body.sessionRole === 'owner' ? 'Owner' : String(body.sessionEmail || 'Team');
+  var record = {
+    Timestamp: new Date(), Reference: '', Name: lead.name, Company: lead.company, Email: lead.email, Phone_WhatsApp: lead.phone,
+    Inquiry_Category: lead.category, Selected_Product: lead.product, Selected_Plan: lead.plan, Budget: lead.budget, Timeline: lead.timeline,
+    Requested_Features: '', Message_Requirements: lead.message, Source_Page: 'Manual: ' + channel, Referrer: '', UTM: '',
+    User_Agent: 'Added in admin console by ' + who, Status: 'New', Follow_Up_Notes: cleanText_(input.notes, 2000)
+  };
+  record.Customer_ID = typeof syncCustomer_ === 'function' ? syncCustomer_({ customerId: input.customerId, name: lead.name, company: lead.company, email: lead.email, phone: lead.phone, source: 'Enquiry (added by hand)' }) : '';
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var sheet = getOrCreateTab_(CONFIG.TAB_ENQUIRIES, enquiryHeaders_());
+    record.Reference = makeReference_();
+    while (findRowByValue_(sheet, 'Reference', record.Reference)) record.Reference = makeReference_();
+    var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    sheet.appendRow(headers.map(function (h) { var v = record.hasOwnProperty(h) ? record[h] : ''; return (v instanceof Date) ? v : safeCell_(v); }));
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
+  return { ok: true, reference: record.Reference, customerId: record.Customer_ID };
+}
+
+/** Enquiries_&_Requests and Quotations columns, plus the ones added for the customer list and due dates. */
+function enquiryHeaders_() { return SEED.enquiryHeaders.indexOf('Customer_ID') === -1 ? SEED.enquiryHeaders.concat(['Customer_ID']) : SEED.enquiryHeaders; }
+function quoteHeaders_() {
+  return SEED.quoteHeaders.concat(['Customer_ID', 'Due_Date'].filter(function (h) { return SEED.quoteHeaders.indexOf(h) === -1; }));
+}
+
 function saveQuote_(input) {
   var lines = Array.isArray(input.lines) ? input.lines : [];
   var cleanLines = lines.map(function (line) {
     var description = cleanText_(line.description, 200);
+    var note = String(line.note == null ? '' : line.note).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000B-\u001F]/g, ' ').trim().slice(0, 500);
     var quantity = Number(line.quantity);
     var unitPrice = Number(line.unitPrice);
     if (!description || !isFinite(quantity) || quantity <= 0 || quantity > 100000 || !isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1000000000) {
       throw new Error('Each quotation line needs a description, a positive quantity and a valid unit price.');
     }
-    return { description: description, quantity: quantity, unitPrice: cents_(unitPrice), amount: cents_(quantity * unitPrice) };
+    var clean = { description: description, quantity: quantity, unitPrice: cents_(unitPrice), amount: cents_(quantity * unitPrice) };
+    if (note) clean.note = note;
+    return clean;
   }).filter(function (line) { return line.description; });
   if (!cleanLines.length) throw new Error('Add at least one charge line.');
 
@@ -440,7 +503,7 @@ function saveQuote_(input) {
   quote.Validity_Days = Math.max(1, Math.round((new Date(untilInput + 'T12:00:00+08:00') - new Date(today + 'T12:00:00+08:00')) / 86400000));
 
   if (quote.Valid_Until < today && !findQuote_(id)) throw new Error('The "valid until" date cannot be in the past.');
-  var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
+  var sheet = getOrCreateTab_(CONFIG.TAB_QUOTES, quoteHeaders_());
   var rowNumber = findRowByValue_(sheet, 'Quote_ID', id);
   if (rowNumber) {
     var existingQuote = rowObject_(sheet, rowNumber);
@@ -459,6 +522,12 @@ function saveQuote_(input) {
     quote.Created_At = existingQuote.Created_At || quote.Created_At;
     quote.Status = changed ? 'Draft' : (existingQuote.Status || 'Draft');
     quote.Sent_At = changed ? '' : (existingQuote.Sent_At || '');
+    quote.Customer_ID = existingQuote.Customer_ID || '';
+  }
+  if (typeof syncCustomer_ === 'function') {
+    var customerId = syncCustomer_({ customerId: cleanText_(input.customerId, 40) || quote.Customer_ID, name: quote.Customer_Name, company: quote.Customer_Company,
+      email: quote.Customer_Email, phone: quote.Customer_Phone, source: 'Quotation' });
+    if (customerId) quote.Customer_ID = customerId;
   }
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
   var row = headers.map(function (header) {
@@ -777,7 +846,7 @@ function getCms_(fresh) {
 function onEdit(e) {
   try {
     var name = e && e.range && e.range.getSheet().getName();
-    if (name === CONFIG.TAB_COMPANY || name === CONFIG.TAB_PRODUCTS || name === CONFIG.TAB_PROJECTS || name === CONFIG.TAB_FEATURES) clearCache();
+    if (name === CONFIG.TAB_COMPANY || name === CONFIG.TAB_PRODUCTS || name === CONFIG.TAB_PROJECTS || name === CONFIG.TAB_FEATURES || name === 'Intake_Questions') clearCache();
   } catch (ignore) {}
 }
 
@@ -821,6 +890,9 @@ function setupSheets() {
       company.getRange(categoryRow, 2).setValue(currentCategories.join(' | '));
     }
   }
+  if (companyKeys.indexOf('whatsapp_reply_message') === -1) {
+    company.appendRow(['whatsapp_reply_message', WHATSAPP_REPLY_DEFAULT_, 'Text for Reply on WhatsApp in the admin Requests tab. {first_name}, {name}, {reference} and {brand} are filled in.']);
+  }
   if (companyKeys.indexOf('website_inquiry_category') === -1) {
     company.appendRow(['website_inquiry_category', SEED.websiteInquiryCategory, 'Inquiry category used for website and e-commerce project requests.']);
   }
@@ -851,9 +923,9 @@ function setupSheets() {
   var userStatusCol = SEED.userHeaders.indexOf('Status') + 1;
   users.getRange(2, userStatusCol, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['Active', 'Disabled'], true).setAllowInvalid(false).build());
 
-  getOrCreateTab_(CONFIG.TAB_CUSTOMERS, SEED.customerHeaders);
-  var enquiries = getOrCreateTab_(CONFIG.TAB_ENQUIRIES, SEED.enquiryHeaders);
-  var quotations = getOrCreateTab_(CONFIG.TAB_QUOTES, SEED.quoteHeaders);
+  getOrCreateTab_(CONFIG.TAB_CUSTOMERS, typeof customerHeaders_ === 'function' ? customerHeaders_() : SEED.customerHeaders);
+  var enquiries = getOrCreateTab_(CONFIG.TAB_ENQUIRIES, enquiryHeaders_());
+  var quotations = getOrCreateTab_(CONFIG.TAB_QUOTES, quoteHeaders_());
   quotations.setFrozenRows(1);
   var statusCol = SEED.enquiryHeaders.indexOf('Status') + 1;
   if (statusCol > 0) {
@@ -863,9 +935,24 @@ function setupSheets() {
     enquiries.getRange(2, statusCol, 1000, 1).setDataValidation(rule);
   }
   enquiries.getRange(2, 1, 1000, 1).setNumberFormat('yyyy-mm-dd hh:mm:ss');
+  if (typeof setupIntakeTabs_ === 'function') setupIntakeTabs_();
+
+  // Billing settings and the payment ledger, then the customer list from existing records.
+  if (companyKeys.indexOf('invoice_due_days') === -1) {
+    company.appendRow(['invoice_due_days', '7', 'Days a customer has to pay after accepting a quotation. Sets the due date on new invoices; the admin console marks unpaid invoices red 1 day before.']);
+  }
+  if (companyKeys.indexOf('whatsapp_followup_message') === -1) {
+    company.appendRow(['whatsapp_followup_message', FOLLOWUP_MESSAGE_DEFAULT_, 'Follow up on WhatsApp for quotations not accepted yet. {first_name}, {name}, {quote_no}, {documents}, {total}, {valid_until}, {link} and {brand} are filled in.']);
+  }
+  if (companyKeys.indexOf('whatsapp_payment_reminder_message') === -1) {
+    company.appendRow(['whatsapp_payment_reminder_message', PAYMENT_REMINDER_DEFAULT_, 'Payment reminder on WhatsApp for unpaid invoices. {first_name}, {name}, {invoice_no}, {quote_no}, {documents}, {total}, {due_date}, {link} and {brand} are filled in.']);
+  }
+  var summary = '';
+  try { if (typeof setupPaymentLedger_ === 'function') summary += setupPaymentLedger_() + ' '; } catch (err) { summary += 'Payment ledger: ' + err.message + ' '; }
+  try { if (typeof rebuildCustomers_ === 'function') summary += rebuildCustomers_().message; } catch (err) { summary += 'Customer list: ' + err.message; }
 
   clearCache();
-  try { SpreadsheetApp.getUi().alert('ProEase CMS is ready. Product names and prices are read from Products. Set an admin password, then deploy the web app.'); } catch (ignore) {}
+  try { SpreadsheetApp.getUi().alert('ProEase CMS is ready. Product names and prices are read from Products. Set an admin password, then deploy the web app.' + (summary ? '\n\n' + summary : '')); } catch (ignore) {}
 }
 
 /**
@@ -902,6 +989,7 @@ function checkContent() {
 
 function clearCache() {
   CacheService.getScriptCache().remove(CONFIG.CACHE_KEY);
+  if (typeof clearIntakeCache_ === 'function') clearIntakeCache_();
 }
 
 function previewJson() {
@@ -1014,19 +1102,37 @@ function json_(obj) {
 function saveCustomer_(input) {
   var name = cleanText_(input.Name, 140);
   if (!name) throw new Error('Customer name is required.');
-  var email = cleanText_(input.Email, 160);
+  var email = cleanText_(input.Email, 160).toLowerCase();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new Error('Enter a valid email address or leave it empty.');
-  var id = cleanText_(input.Customer_ID, 60) || 'CUS-' + Utilities.getUuid().slice(0, 8).toUpperCase();
-  var sheet = getOrCreateTab_(CONFIG.TAB_CUSTOMERS, SEED.customerHeaders);
-  var row = findRowByValue_(sheet, 'Customer_ID', id);
-  var record = {
-    Customer_ID: id, Name: name, Company: cleanText_(input.Company, 160), Email: email,
-    Phone: cleanText_(input.Phone, 50), Address: cleanText_(input.Address, 400), Notes: cleanText_(input.Notes, 2000),
-    Status: /^archived$/i.test(String(input.Status || '')) ? 'Archived' : 'Active', Updated_At: new Date()
-  };
-  if (row) writeObjectRow_(sheet, row, record);
-  else { record.Created_At = new Date(); appendObject_(sheet, record); }
-  return { ok: true, customer: record };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var data = loadCustomers_(), now = new Date();
+    var givenId = cleanText_(input.Customer_ID, 60);
+    var current = null;
+    if (givenId) {
+      current = data.list.filter(function (c) { return String(c.Customer_ID) === givenId; })[0] || null;
+      if (!current) throw new Error('This customer could not be found. Refresh and try again.');
+    } else {
+      // Same email or phone as a saved customer: update that one instead of making a duplicate.
+      var idx = customerMatchIndex_(data.list, { name: name, email: email, phone: input.Phone });
+      current = idx === -1 ? null : data.list[idx];
+    }
+    var record = current || { Customer_ID: nextCustomerId_(data.list), Created_At: now, Customer_Type: 'Enquiry', Accepted_Quotes: 0, Sources: '', Last_Activity: now };
+    record.Name = name; record.Company = cleanText_(input.Company, 160); record.Email = email;
+    record.Phone = cleanText_(input.Phone, 50); record.Address = cleanText_(input.Address, 400); record.Notes = cleanText_(input.Notes, 2000);
+    record.Status = /^archived$/i.test(String(input.Status || '')) ? 'Archived' : 'Active';
+    record.Updated_At = now;
+    var sources = String(record.Sources || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+    if (sources.indexOf('Added in Customers') === -1 && !current) { sources.push('Added in Customers'); record.Sources = sources.join(' | '); }
+    var n = acceptedCountFor_(record, sheetObjects_(CONFIG.TAB_QUOTES, 5000));
+    record.Accepted_Quotes = n; record.Customer_Type = customerTypeFor_(n, record.Sources);
+    saveCustomerRow_(data.sheet, record);
+    var out = {}; Object.keys(record).forEach(function (k) { if (k !== '_row') out[k] = record[k]; });
+    return { ok: true, customer: out, merged: !!(current && !givenId) };
+  } finally {
+    try { lock.releaseLock(); } catch (ignore) {}
+  }
 }
 
 function phoneKey_(v) { var d = String(v || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-9) : ''; }

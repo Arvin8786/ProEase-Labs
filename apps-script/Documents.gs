@@ -30,6 +30,8 @@ function quotePdf_(quote, documentType, receiptInfo) {
     return escHtml_(currency === 'MYR' || currency === 'RM' ? 'RM ' : currency + ' ') + Number(n || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
   var validUntil = formatDate_(new Date(quoteExpiry_(quote).getTime() - 3600000));
+  // Invoices are due on Due_Date (set on acceptance); older invoices keep the date already printed on them.
+  var payBy = typeof invoiceDueYmd_ === 'function' ? formatDate_(new Date(invoiceDueYmd_(quote) + 'T12:00:00+08:00')) : validUntil;
   var total = amountNumber_(quote.Total);
   var paidAmount = Number(info.amount || 0);
 
@@ -61,13 +63,13 @@ function quotePdf_(quote, documentType, receiptInfo) {
   }
   var meta = metaRow('Issue date', escHtml_(formatDate_(issued)));
   if (type === 'quotation') meta += metaRow('Valid until', escHtml_(validUntil));
-  if (type === 'invoice') meta += metaRow('Quotation ref.', escHtml_(quote.Quote_ID)) + metaRow('Pay by', escHtml_(validUntil));
+  if (type === 'invoice') meta += metaRow('Quotation ref.', escHtml_(quote.Quote_ID)) + metaRow('Pay by', escHtml_(payBy));
   if (type === 'receipt') meta += metaRow('Invoice no.', escHtml_(quote.Invoice_No || 'INV-' + quote.Quote_ID)) + metaRow('Quotation ref.', escHtml_(quote.Quote_ID));
   if (type === 'quotation' && quote.Request_Reference) meta += metaRow('Your request', escHtml_(quote.Request_Reference));
   var heroLabel = type === 'receipt' ? 'AMOUNT PAID' : (type === 'invoice' ? 'AMOUNT DUE' : 'QUOTATION TOTAL');
   var heroValue = type === 'receipt' ? paidAmount : total;
   var heroNote = type === 'receipt' ? escHtml_(info.method || 'Payment') + ' · ' + escHtml_(formatDate_(info.paymentDate || issued)) + (info.reference ? '<br>Ref: ' + escHtml_(info.reference) : '')
-    : (type === 'invoice' ? 'Please pay by ' + escHtml_(validUntil) : 'Valid until ' + escHtml_(validUntil));
+    : (type === 'invoice' ? 'Please pay by ' + escHtml_(payBy) : 'Valid until ' + escHtml_(validUntil));
   var summary =
     '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px"><tr>' +
     '<td width="31%" style="vertical-align:top;padding-right:12px"><div style="font-size:7.5px;letter-spacing:1.3px;color:' + DOC_MUTED_ + ';font-weight:bold;margin-bottom:7px">' + (type === 'receipt' ? 'RECEIVED FROM' : 'PREPARED FOR') + '</div>' +
@@ -82,7 +84,8 @@ function quotePdf_(quote, documentType, receiptInfo) {
   var rows = lines.map(function (line, i) {
     var amount = amountNumber_(line.amount == null ? Number(line.quantity || 0) * Number(line.unitPrice || 0) : line.amount);
     return '<tr><td style="padding:11px 8px 11px 4px;font-size:8.5px;color:#9aa8ba;border-bottom:1px solid ' + DOC_LINE_ + ';width:22px">' + (i + 1) + '</td>' +
-      '<td style="padding:11px 8px;font-size:10px;color:' + DOC_INK_ + ';border-bottom:1px solid ' + DOC_LINE_ + ';line-height:1.45;font-weight:bold">' + escHtml_(line.description) + '</td>' +
+      '<td style="padding:11px 8px;font-size:10px;color:' + DOC_INK_ + ';border-bottom:1px solid ' + DOC_LINE_ + ';line-height:1.45;font-weight:bold">' + escHtml_(line.description) +
+        (line.note ? '<div style="font-size:8.5px;font-weight:normal;color:' + DOC_MUTED_ + ';margin-top:3px;line-height:1.5">' + escHtml_(line.note).replace(/\n/g, '<br>') + '</div>' : '') + '</td>' +
       '<td style="padding:11px 8px;font-size:9.5px;text-align:center;color:#46586f;border-bottom:1px solid ' + DOC_LINE_ + '">' + Number(line.quantity) + '</td>' +
       '<td style="padding:11px 8px;font-size:9.5px;text-align:right;color:#46586f;border-bottom:1px solid ' + DOC_LINE_ + ';white-space:nowrap">' + money(line.unitPrice) + '</td>' +
       '<td style="padding:11px 4px 11px 8px;font-size:10px;text-align:right;font-weight:bold;color:' + DOC_INK_ + ';border-bottom:1px solid ' + DOC_LINE_ + ';white-space:nowrap">' + money(amount) + '</td></tr>';
