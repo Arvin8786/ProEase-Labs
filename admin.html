@@ -7,6 +7,7 @@
   <title>Admin Console — ProEase Labs</title>
   <link rel="icon" type="image/png" href="./assets/img/favicon.png">
   <link rel="stylesheet" href="./assets/css/admin.css?v=20261213r">
+  <link rel="stylesheet" href="./assets/css/bijak-admin-tab.css?v=20261213d">
 </head>
 <body>
   <main class="shell">
@@ -67,6 +68,7 @@
         <a href="#payments-panel" data-view-link="payments" class="admin-nav-link" data-owner-only><span>✓</span>Payments</a>
         <a href="#intake-panel" data-view-link="intake" class="admin-nav-link"><span>✎</span>New project requests</a>
         <a href="#projects-panel" data-view-link="projects" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
+        <a href="#bijak-panel" data-view-link="bijak" class="admin-nav-link" data-owner-only><span>✦</span>BijakLearn Junior</a>
         <a href="#features-panel" data-view-link="features" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
         <a href="#users-panel" data-view-link="users" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
         <div class="nav-note"><strong>Central workspace</strong><span>Manage your portfolio and customer activity in one place.</span></div>
@@ -102,6 +104,11 @@
           </div>
           <div class="project-actions"><button class="button primary" type="submit">Save project</button></div>
         </form>
+      </section>
+      <section class="panel bijak-panel view-hidden" id="bijak-panel" data-view="bijak" data-owner-only aria-labelledby="bijak-title">
+        <div class="panel-head"><div><span class="section-kicker">PRODUCT ADMIN</span><h2 id="bijak-title">BijakLearn Junior</h2><p>Memberships, plans and prices, promotions, families, rewards, content and app settings for BijakLearn Junior. Changes apply to the live app.</p></div><div class="section-tools"><span class="bijak-status" id="bijak-status" role="status">Not loaded</span><button class="button ghost small" id="bijak-reload" type="button">Reload</button></div></div>
+        <div class="bijak-empty" id="bijak-empty" hidden></div>
+        <div id="bijak-admin-host" hidden></div>
       </section>
       <section class="panel features-panel" id="features-panel" data-view="features" data-owner-only aria-labelledby="features-title">
         <div class="panel-head"><div><span class="section-kicker">SERVICE CATALOGUE</span><h2 id="features-title">Website build features &amp; rates</h2><p>Choose the standard options customers can request and set your default charge for quotations.</p></div><button class="button primary small" id="new-feature" type="button">+ Add feature</button></div>
@@ -265,6 +272,7 @@
   <script src="./assets/js/intake-prefill.js?v=20261213b"></script>
   <script src="./assets/js/billing.js?v=20261213b"></script>
   <script src="./assets/js/customer-lookup.js?v=20261213b"></script>
-  <script src="./assets/js/admin.js?v=20261213c"></script>
+  <script src="./assets/js/admin.js?v=20261213d"></script>
+  <script src="./assets/js/bijak-admin-tab.js?v=20261213d"></script>
 </body>
 </html>
