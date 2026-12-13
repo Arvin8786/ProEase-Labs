@@ -436,7 +436,7 @@
       statusBadge.textContent = r.Status || 'New';
       top.appendChild(identity); top.appendChild(statusBadge); card.appendChild(top);
       var detail = document.createElement('div'); detail.className = 'request-meta';
-      detail.textContent = [/^Manual: /.test(r.Source_Page || '') ? r.Source_Page.replace(/^Manual: /, 'By hand · ') : '', r.Inquiry_Category, r.Selected_Product, r.Selected_Plan, r.Email || r.Phone_WhatsApp, r.Timestamp].filter(Boolean).join(' · '); card.appendChild(detail);
+      detail.textContent = [/^Manual: /.test(r.Source_Page || '') ? r.Source_Page.replace(/^Manual: /, 'By hand · ') : '', r.Inquiry_Category, r.Selected_Product, r.Selected_Plan, r.Email || r.Phone_WhatsApp, r.Timestamp ? intakeWhen(r.Timestamp) : ''].filter(Boolean).join(' · '); card.appendChild(detail);
       if (r.Requested_Features) { var features = document.createElement('p'); features.className = 'request-features'; features.textContent = 'Requested features: ' + r.Requested_Features.split('|').map(function (v) { return v.trim(); }).filter(Boolean).join(' · '); card.appendChild(features); }
       if (r.Message_Requirements) { var note = document.createElement('p'); note.className = 'request-message'; note.textContent = r.Message_Requirements; card.appendChild(note); }
       appendEnquiryIntakes(card, r);
@@ -1006,7 +1006,7 @@
       function ab(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); act.appendChild(b); }
       if (it.kind === 'request') {
         s.textContent = 'Request ' + (it.r.Reference || '') + ' · ' + (it.r.Status || 'New');
-        sm.textContent = [it.r.Timestamp, it.r.Inquiry_Category, it.r.Selected_Product].filter(Boolean).join(' · ');
+        sm.textContent = [it.r.Timestamp ? intakeWhen(it.r.Timestamp) : '', it.r.Inquiry_Category, it.r.Selected_Product].filter(Boolean).join(' · ');
         ab('Quote this', function () { startQuote(it.r); });
       } else if (it.kind === 'intake') {
         s.textContent = 'Fill-up form ' + it.r.Intake_ID + ' · ' + it.r.Link_Status;
@@ -1015,7 +1015,7 @@
       } else {
         var q = it.q, items2 = []; try { items2 = JSON.parse(q.Line_Items_JSON || '[]'); } catch (ignore) {}
         s.textContent = q.Quote_ID + ' · ' + fmt(q.Total) + ' · ' + (q.Payment_Status || q.Status || 'Draft');
-        sm.textContent = [String(q.Created_At || '').slice(0, 10), items2.map(function (l) { return l.description; }).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+        sm.textContent = [q.Created_At ? intakeDay(localDate(q.Created_At)) : '', items2.map(function (l) { return l.description; }).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
         ab('Open', function () { openQuote(q); });
         ab('WhatsApp', function () { whatsappSaved(q); });
         if (q.Payment_Status !== 'Paid' && Billing && Billing.isAccepted(q)) ab('Record payment', function () { showView('payments'); openPayRecord(q); });
