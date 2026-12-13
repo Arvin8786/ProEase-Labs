@@ -16,6 +16,12 @@
     var amount = Number(normalized);
     return isFinite(amount) ? amount : 0;
   }
+  var Billing = window.Billing, Lookup = window.CustomerLookup;
+  function todayKL() { return new Date(new Date().getTime() + 8 * 3600000).toISOString().slice(0, 10); }
+  function dueDays() { var n = Math.floor(Number((state.company || {}).invoice_due_days)); return isFinite(n) && n >= 0 && n <= 365 ? n : 7; }
+  function dueOf(q) { return Billing ? Billing.dueInfo(q, todayKL(), dueDays()) : { state: 'none', alert: false, label: '' }; }
+  function stageOf(q) { return Billing ? Billing.stage(q, todayKL()) : (q.Accepted_At ? 'accepted' : 'draft'); }
+  function savedCustomers() { return Lookup ? Lookup.fromRows(state.customers) : []; }
   function fmt(amount) {
     return ((state.currency === 'MYR' || state.currency === 'RM') ? 'RM ' : state.currency + ' ') + numericAmount(amount).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
@@ -116,7 +122,7 @@
       document.getElementById('metric-open').textContent = state.requests.filter(function (r) { return !/^(won|lost|closed)$/i.test(r.Status || ''); }).length;
       document.getElementById('metric-quotes').textContent = state.role === 'owner' ? state.quotations.length : '—';
       document.getElementById('metric-products').textContent = state.products.length;
-      document.getElementById('metric-pay-review').textContent = state.role === 'owner' ? state.quotations.filter(function (q) { return q.Payment_Status === 'Pending Verification'; }).length : '—';
+      document.getElementById('metric-pay-review').textContent = state.role === 'owner' ? state.quotations.filter(function (q) { return q.Payment_Status === 'Pending Verification' || dueOf(q).alert; }).length : '—';
       document.getElementById('metric-customers').textContent = state.role === 'owner' ? buildCustomers().length : '—';
       renderRequests();
       renderProjects();
@@ -128,6 +134,7 @@
       renderCustomers();
       renderIntakeFilters();
       renderIntake();
+      attachLookups();
       showView(state.view || sessionStorage.getItem('proease_admin_view') || 'overview');
       setSyncStatus('Database synced successfully.');
       if (state.role === 'owner' && state.adminVersion < 2) showMessage('Database synced. Update the sheet script to enable website feature pricing, request status updates, invoices and receipts.', 'error');
@@ -346,7 +353,7 @@
   function openEnquiryForm() {
     var form = document.getElementById('enquiry-form');
     if (!state.enquiryChannels.length) { showMessage('Update Code.gs in Apps Script to add enquiries by hand.', 'error'); return; }
-    form.reset();
+    form.reset(); state.enquiryCustomerId = '';
     fillSelect('enquiry-channel', state.enquiryChannels, 'Choose…');
     fillSelect('enquiry-category', state.inquiryCategories, 'Choose…');
     fillSelect('enquiry-product', (state.products || []).map(function (p) { return p.Product_Name; }).filter(Boolean).concat(['Custom Project']));
@@ -358,11 +365,11 @@
     ev.preventDefault();
     var button = document.getElementById('enquiry-save');
     var v = function (id) { return document.getElementById(id).value.trim(); };
-    var enquiry = { name: v('enquiry-name'), company: v('enquiry-company'), email: v('enquiry-email'), phone: v('enquiry-phone'), channel: v('enquiry-channel'), category: v('enquiry-category'), product: v('enquiry-product'), plan: v('enquiry-plan'), message: v('enquiry-message'), notes: v('enquiry-notes') };
+    var enquiry = { customerId: state.enquiryCustomerId || '', name: v('enquiry-name'), company: v('enquiry-company'), email: v('enquiry-email'), phone: v('enquiry-phone'), channel: v('enquiry-channel'), category: v('enquiry-category'), product: v('enquiry-product'), plan: v('enquiry-plan'), message: v('enquiry-message'), notes: v('enquiry-notes') };
     if (!enquiry.email && !enquiry.phone) { showMessage('Enter an email address or a WhatsApp / phone number.', 'error'); return; }
     button.disabled = true; button.textContent = 'Saving…';
     post('adminEnquiryAdd', { enquiry: enquiry }).then(function (res) {
-      document.getElementById('enquiry-form').hidden = true;
+      document.getElementById('enquiry-form').hidden = true; state.enquiryCustomerId = '';
       document.getElementById('request-status-filter').value = '';
       document.getElementById('request-search').value = '';
       showMessage('Enquiry ' + res.reference + ' added. Use Send intake form on it when you are ready.', 'success');
@@ -380,6 +387,43 @@
     requestList.textContent = '';
     if (!rows.length) { requestList.innerHTML = '<div class="empty">No requests match these filters.</div>'; return; }
     rows.forEach(function (r) {
+      try { requestList.appendChild(requestCard(r, owner)); }
+      catch (err) {
+        var broken = document.createElement('article'); broken.className = 'request-card';
+        broken.textContent = (r.Reference || 'A request') + ' could not be shown (' + err.message + '). Refresh the page; if it stays, check this row in the sheet.';
+        requestList.appendChild(broken);
+      }
+    });
+  }
+  function quotesForRequest(ref) {
+    return (state.quotations || []).filter(function (q) { return ref && String(q.Request_Reference || '').replace(/^'/, '') === ref; });
+  }
+  /** Follow-up line and buttons for a request whose quotation is sent but not accepted, or a note when it was accepted. */
+  function appendQuoteStatus(card, r) {
+    var quotes = quotesForRequest(r.Reference);
+    if (!quotes.length) return;
+    var accepted = quotes.filter(function (q) { return Billing && Billing.isAccepted(q); })[0];
+    var box = document.createElement('div'); box.className = 'quote-remark';
+    if (accepted) {
+      var due = dueOf(accepted);
+      box.className += due.alert ? ' due-alert' : ' remark-done';
+      box.textContent = 'Quotation ' + accepted.Quote_ID + ' accepted · invoice ' + (accepted.Invoice_No || 'INV-' + accepted.Quote_ID) + ' · ' + due.label + '. It is under New project requests.';
+      card.appendChild(box); return;
+    }
+    var open = quotes.filter(function (q) { var f = Billing && Billing.followUp(q, todayKL()); return f; })[0];
+    if (!open) return;
+    var f = Billing.followUp(open, todayKL());
+    var span = document.createElement('span'); span.textContent = 'Quotation ' + open.Quote_ID + ' · ' + fmt(open.Total) + ' · ' + f.text; box.appendChild(span);
+    var acts = document.createElement('span'); acts.className = 'remark-actions';
+    var fu = document.createElement('button'); fu.type = 'button'; fu.className = 'button whatsapp small'; fu.textContent = f.stage === 'sent' ? 'Follow up on WhatsApp' : 'Send on WhatsApp';
+    fu.addEventListener('click', function () { if (f.stage === 'sent') followUpWhatsApp(open, 'followup'); else whatsappSaved(open); });
+    var ac = document.createElement('button'); ac.type = 'button'; ac.className = 'button ghost small'; ac.textContent = 'Mark as accepted';
+    ac.addEventListener('click', function () { markAccepted(open); });
+    acts.appendChild(fu); acts.appendChild(ac); box.appendChild(acts);
+    if (f.due) box.className += ' remark-due';
+    card.appendChild(box);
+  }
+  function requestCard(r, owner) {
       var card = document.createElement('article');
       card.className = 'request-card' + (r.Reference === document.getElementById('request-reference').value ? ' selected' : '');
       var top = document.createElement('div'); top.className = 'request-top';
@@ -396,6 +440,7 @@
       if (r.Requested_Features) { var features = document.createElement('p'); features.className = 'request-features'; features.textContent = 'Requested features: ' + r.Requested_Features.split('|').map(function (v) { return v.trim(); }).filter(Boolean).join(' · '); card.appendChild(features); }
       if (r.Message_Requirements) { var note = document.createElement('p'); note.className = 'request-message'; note.textContent = r.Message_Requirements; card.appendChild(note); }
       appendEnquiryIntakes(card, r);
+      if (owner) appendQuoteStatus(card, r);
       if (owner) {
         if (state.adminVersion >= 2) {
         var controls = document.createElement('div'); controls.className = 'request-controls';
@@ -427,8 +472,7 @@
       } else if (r.Follow_Up_Notes) {
         var workerNote = document.createElement('p'); workerNote.className = 'request-meta'; workerNote.textContent = 'Follow-up: ' + r.Follow_Up_Notes; card.appendChild(workerNote);
       }
-      requestList.appendChild(card);
-    });
+      return card;
   }
   function exportRequests() {
     var columns = ['Reference', 'Timestamp', 'Name', 'Company', 'Email', 'Phone_WhatsApp', 'Inquiry_Category', 'Selected_Product', 'Selected_Plan', 'Requested_Features', 'Message_Requirements', 'Status', 'Follow_Up_Notes'];
@@ -479,8 +523,8 @@
     if (featureGroup.children.length) select.appendChild(featureGroup);
     document.getElementById('catalog-row').hidden = !productGroup.children.length && !featureGroup.children.length;
   }
-  function addLine(description, quantity, unitPrice) {
-    state.lines.push({ description: description || '', quantity: quantity || 1, unitPrice: unitPrice == null ? 0 : unitPrice });
+  function addLine(description, quantity, unitPrice, note) {
+    state.lines.push({ description: description || '', quantity: quantity || 1, unitPrice: unitPrice == null ? 0 : unitPrice, note: note || '' });
     renderLines();
   }
   function renderLines() {
@@ -493,7 +537,9 @@
       var price = document.createElement('input'); price.type = 'number'; price.min = '0'; price.step = '0.01'; price.value = line.unitPrice; price.setAttribute('aria-label', 'Unit charge'); price.dataset.index = index; price.dataset.field = 'unitPrice';
       var total = document.createElement('span'); total.textContent = fmt((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0));
       var remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-line'; remove.textContent = '×'; remove.title = 'Remove line'; remove.setAttribute('aria-label', 'Remove charge line'); remove.dataset.remove = index;
-      descCell.appendChild(desc); qtyCell.appendChild(qty); priceCell.appendChild(price); amountCell.appendChild(total); actionCell.appendChild(remove);
+      var noteInput = document.createElement('textarea'); noteInput.className = 'line-note'; noteInput.rows = 1; noteInput.maxLength = 500; noteInput.placeholder = 'Note for this line (optional, shown on the quotation)';
+      noteInput.setAttribute('aria-label', 'Note for this line'); noteInput.value = line.note || ''; noteInput.dataset.index = index; noteInput.dataset.field = 'note';
+      descCell.appendChild(desc); descCell.appendChild(noteInput); qtyCell.appendChild(qty); priceCell.appendChild(price); amountCell.appendChild(total); actionCell.appendChild(remove);
       tr.appendChild(descCell); tr.appendChild(qtyCell); tr.appendChild(priceCell); tr.appendChild(amountCell); tr.appendChild(actionCell); lineBody.appendChild(tr);
     });
     calculate();
@@ -518,8 +564,9 @@
     document.getElementById('customer-company').value = request.Company || '';
     document.getElementById('customer-email').value = request.Email || '';
     document.getElementById('customer-phone').value = request.Phone_WhatsApp || '';
-    document.getElementById('quote-context').textContent = 'From request ' + (request.Reference || '—') + (request.Selected_Product ? ' · ' + request.Selected_Product : '');
+    document.getElementById('quote-context').textContent = request.Reference ? 'From request ' + request.Reference + (request.Selected_Product ? ' · ' + request.Selected_Product : '') : 'New quotation';
     state.quoteId = '';
+    state.quoteCustomerId = request.Customer_ID || '';
     document.getElementById('validity-days').value = 14; syncValidUntilFromDays();
     document.getElementById('quote-id').textContent = 'NEW DRAFT';
     setQuoteButtons(false);
@@ -536,7 +583,9 @@
       });
     }
     renderRequests();
-    document.getElementById('quote-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    var formTop = document.getElementById('quote-panel');
+    if (formTop && formTop.scrollIntoView) setTimeout(function () { formTop.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30);
+    showMessage('Quotation started for ' + (request.Name || 'the customer') + '. Check the lines, then Save changes.', 'success');
   }
   function quotePayload() {
     return {
@@ -546,6 +595,7 @@
       customerCompany: document.getElementById('customer-company').value.trim(),
       customerEmail: document.getElementById('customer-email').value.trim(),
       customerPhone: document.getElementById('customer-phone').value.trim(),
+      customerId: state.quoteCustomerId || '',
       currency: state.currency,
       lines: state.lines,
       discountType: document.getElementById('discount-type').value,
@@ -559,6 +609,7 @@
   function saveDraft() {
     return post('adminQuoteSave', { quote: quotePayload() }).then(function (result) {
       state.quoteId = result.quote.Quote_ID;
+      if (result.quote.Customer_ID) state.quoteCustomerId = result.quote.Customer_ID;
       document.getElementById('quote-id').textContent = state.quoteId;
       setQuoteButtons(true);
       showMessage('Draft ' + state.quoteId + ' saved.', 'success');
@@ -570,38 +621,79 @@
       document.getElementById(id).disabled = !enabled || (state.adminVersion < 2 && (id === 'download-invoice' || id === 'create-receipt'));
     });
   }
+  function quoteMatchesStage(q, filter) {
+    var st = stageOf(q), f = Billing ? Billing.followUp(q, todayKL()) : null;
+    if (filter === 'all') return true;
+    if (filter === 'open') return st === 'draft' || st === 'sent';
+    if (filter === 'followup') return !!(f && f.due);
+    return st === filter;
+  }
   function renderQuotes() {
     var wrap = document.getElementById('quote-list'); wrap.textContent = '';
     var query = (document.getElementById('quote-search').value || '').trim().toLowerCase();
-    var quotes = state.quotations.filter(function (q) { return [q.Quote_ID, q.Customer_Name, q.Customer_Company, q.Customer_Email, q.Status, q.Request_Reference].join(' ').toLowerCase().indexOf(query) !== -1; });
-    if (!quotes.length) { wrap.innerHTML = '<div class="empty">No quotations match this search.</div>'; return; }
-    quotes.slice(0, 50).forEach(function (q) {
-      var row = document.createElement('div'); row.className = 'quote-row';
-      var label = document.createElement('span'); label.textContent = [q.Quote_ID, q.Customer_Name, q.Status].filter(Boolean).join(' · ');
-      var actions = document.createElement('div'); actions.className = 'quote-row-actions';
-      var amount = document.createElement('strong'); amount.textContent = fmt(q.Total);
-      var view = document.createElement('button'); view.type = 'button'; view.textContent = 'View'; view.addEventListener('click', function () { viewSavedQuote(q); });
-      var open = document.createElement('button'); open.type = 'button'; open.textContent = 'Open / edit'; open.addEventListener('click', function () { openQuote(q); });
-      actions.appendChild(amount); actions.appendChild(view); actions.appendChild(open);
-      var link = document.createElement('button'); link.type = 'button'; link.textContent = 'Pay link'; link.addEventListener('click', function () { copyPayLink(q.Quote_ID); }); actions.appendChild(link);
-      var wa = document.createElement('button'); wa.type = 'button'; wa.textContent = 'WhatsApp'; wa.addEventListener('click', function () { whatsappSaved(q); }); actions.appendChild(wa);
-      var em = document.createElement('button'); em.type = 'button'; em.textContent = 'Email'; em.addEventListener('click', function () { emailSaved(q); }); actions.appendChild(em);
-      if (q.Payment_Status === 'Pending Verification') {
-        var confirmBtn = document.createElement('button'); confirmBtn.type = 'button'; confirmBtn.textContent = 'Confirm payment';
-        confirmBtn.addEventListener('click', function () { confirmPayment(q); });
-        var rejectBtn = document.createElement('button'); rejectBtn.type = 'button'; rejectBtn.textContent = 'Reject';
-        rejectBtn.addEventListener('click', function () { rejectPayment(q); });
-        actions.appendChild(confirmBtn); actions.appendChild(rejectBtn);
-      }
-      row.appendChild(label); row.appendChild(actions); wrap.appendChild(row);
+    var filterEl = document.getElementById('quote-stage-filter'), filter = filterEl ? filterEl.value : 'open';
+    var quotes = state.quotations.filter(function (q) {
+      if (!quoteMatchesStage(q, filter)) return false;
+      return [q.Quote_ID, q.Customer_Name, q.Customer_Company, q.Customer_Email, q.Customer_ID, q.Status, q.Request_Reference].join(' ').toLowerCase().indexOf(query) !== -1;
     });
+    var accepted = state.quotations.filter(function (q) { return Billing && Billing.isAccepted(q); }).length;
+    var note = document.getElementById('quote-list-note');
+    if (note) note.textContent = 'Accepted quotations (' + accepted + ') move to New project requests, and their invoices and payments to Payments.';
+    if (!quotes.length) { wrap.innerHTML = '<div class="empty">No quotations for this filter.</div>'; return; }
+    quotes.slice(0, 60).forEach(function (q) {
+      try { wrap.appendChild(quoteRow(q)); } catch (err) { var e = document.createElement('div'); e.className = 'quote-row'; e.textContent = (q.Quote_ID || 'A quotation') + ' could not be shown (' + err.message + ').'; wrap.appendChild(e); }
+    });
+  }
+  function quoteRow(q) {
+    var st = stageOf(q), f = Billing ? Billing.followUp(q, todayKL()) : null;
+    var row = document.createElement('div'); row.className = 'quote-row';
+    var left = document.createElement('div'); left.className = 'quote-row-main';
+    var label = document.createElement('span');
+    var stageText = { draft: 'Draft', sent: 'Sent', expired: 'Expired', accepted: 'Accepted', paid: 'Paid', closed: q.Status || 'Closed' }[st] || q.Status || 'Draft';
+    label.textContent = [q.Quote_ID, q.Customer_Name, q.Customer_ID, stageText].filter(Boolean).join(' · ');
+    left.appendChild(label);
+    if (f && (st === 'sent' || st === 'draft')) {
+      var rm = document.createElement('small'); rm.className = 'quote-remark' + (f.due ? ' remark-due' : ''); rm.textContent = f.text; left.appendChild(rm);
+    }
+    var actions = document.createElement('div'); actions.className = 'quote-row-actions';
+    var amount = document.createElement('strong'); amount.textContent = fmt(q.Total); actions.appendChild(amount);
+    function btn(text, fn, cls) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; if (cls) b.className = cls; b.addEventListener('click', fn); actions.appendChild(b); }
+    btn('View', function () { viewSavedQuote(q); });
+    if (st === 'draft' || st === 'sent' || st === 'expired') btn('Open / edit', function () { openQuote(q); });
+    if (st === 'sent') btn('Follow up on WhatsApp', function () { followUpWhatsApp(q, 'followup'); }, 'wa-btn');
+    else if (st === 'draft') btn('WhatsApp', function () { whatsappSaved(q); });
+    if (st === 'draft' || st === 'sent') { btn('Email', function () { emailSaved(q); }); btn('Pay link', function () { copyPayLink(q.Quote_ID); }); btn('Mark as accepted', function () { markAccepted(q); }); }
+    if (st === 'accepted' || st === 'paid') btn('Open in Payments', function () { showView('payments'); document.getElementById('pay-filter').value = 'all'; document.getElementById('pay-search').value = q.Quote_ID; renderPayments(); });
+    row.appendChild(left); row.appendChild(actions);
+    return row;
+  }
+  /** Owner records that the customer accepted (for example on the phone). The server issues the invoice number and due date. */
+  function markAccepted(q) {
+    if (!window.confirm('Mark ' + q.Quote_ID + ' (' + fmt(q.Total) + ', ' + (q.Customer_Name || 'customer') + ') as accepted?\n\nThis issues invoice INV-' + q.Quote_ID + ' with a due date, moves it to New project requests and Payments, and locks the quotation from editing. Nothing is sent to the customer.')) return;
+    var who = window.prompt('Who accepted it, and how? (for the record, e.g. "Ali, by phone")', q.Customer_Name ? q.Customer_Name + ', by WhatsApp' : '');
+    if (who === null) return;
+    post('adminQuoteMarkAccepted', { quoteId: q.Quote_ID, acceptedBy: who.trim() })
+      .then(function (r) { showMessage(r.message, 'success'); state.selectedIntake = 'Q:' + q.Quote_ID; loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  }
+  /** WhatsApp with the follow-up (quoted, not accepted) or payment reminder (invoice unpaid) message from Company_Profile. */
+  function followUpWhatsApp(q, kind) {
+    var waTab = window.open('about:blank', '_blank');
+    if (!waTab) { showMessage('Allow pop-ups for this admin site, then try again.', 'error'); return; }
+    post('adminQuoteMessage', { quoteId: q.Quote_ID, kind: kind }).then(function (msg) {
+      var phone = normalizeWhatsAppNumber(msg.phone);
+      if (!phone) throw new Error('No WhatsApp number for ' + (q.Customer_Name || 'this customer') + '. Add one to the quotation or the customer profile.');
+      waTab.location = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(msg.text);
+      showMessage('WhatsApp opened to +' + phone + ' with the ' + (kind === 'reminder' ? 'payment reminder' : 'follow-up') + ' ready. Edit it there if you like, then send.', 'success');
+    }).catch(function (err) { if (waTab && !waTab.closed) waTab.close(); showMessage(err.message, 'error'); });
   }
   function openQuote(quote) {
     showView('quotations');
     var lines = [];
     try { lines = JSON.parse(quote.Line_Items_JSON || '[]'); } catch (ignore) {}
     state.quoteId = quote.Quote_ID;
-    state.lines = lines.map(function (line) { return { description: line.description || '', quantity: Number(line.quantity) || 1, unitPrice: Number(line.unitPrice) || 0 }; });
+    state.lines = lines.map(function (line) { return { description: line.description || '', quantity: Number(line.quantity) || 1, unitPrice: Number(line.unitPrice) || 0, note: line.note || '' }; });
+    state.quoteCustomerId = quote.Customer_ID || '';
     document.getElementById('request-reference').value = quote.Request_Reference || '';
     document.getElementById('customer-name').value = quote.Customer_Name || '';
     document.getElementById('customer-company').value = quote.Customer_Company || '';
@@ -675,37 +767,53 @@
   function payBucket(q) {
     if (q.Payment_Status === 'Paid') return /toyyib|fpx/i.test(q.Payment_Method || '') ? 'toyyib' : 'manual';
     if (q.Payment_Status === 'Pending Verification') return 'review';
-    return 'unpaid';
+    if (Billing ? Billing.isAccepted(q) : q.Accepted_At) return 'unpaid';
+    return '';
   }
   function renderPayments() {
     var wrap = document.getElementById('pay-list'); if (!wrap) return; wrap.textContent = '';
     var filter = document.getElementById('pay-filter').value;
     var query = (document.getElementById('pay-search').value || '').trim().toLowerCase();
-    var all = state.quotations || [];
-    var counts = { review: 0, unpaid: 0, manual: 0, toyyib: 0 };
-    all.forEach(function (q) { counts[payBucket(q)]++; });
-    document.getElementById('pay-summary').textContent = counts.review + ' to review · ' + counts.unpaid + ' awaiting payment · ' + counts.manual + ' paid outside ToyyibPay · ' + counts.toyyib + ' paid via ToyyibPay';
+    var all = (state.quotations || []).filter(function (q) { return payBucket(q) !== ''; });
+    var counts = { review: 0, unpaid: 0, manual: 0, toyyib: 0 }, alerts = 0;
+    all.forEach(function (q) { counts[payBucket(q)]++; if (dueOf(q).alert) alerts++; });
+    document.getElementById('pay-summary').textContent = (alerts ? alerts + ' due within a day or overdue · ' : '') + counts.review + ' to review · ' + counts.unpaid + ' invoices unpaid · ' + counts.manual + ' paid outside ToyyibPay · ' + counts.toyyib + ' paid via ToyyibPay';
     var rows = all.filter(function (q) {
-      if (filter !== 'all' && payBucket(q) !== filter) return false;
-      return [q.Quote_ID, q.Customer_Name, q.Customer_Company, q.Payment_Ref, q.Payment_Method].join(' ').toLowerCase().indexOf(query) !== -1;
+      if (filter === 'due') { var d = dueOf(q); if (!(d.alert || payBucket(q) === 'review')) return false; }
+      else if (filter !== 'all' && payBucket(q) !== filter) return false;
+      return [q.Quote_ID, q.Invoice_No, q.Receipt_No, q.Customer_Name, q.Customer_Company, q.Customer_ID, q.Payment_Ref, q.Payment_Method].join(' ').toLowerCase().indexOf(query) !== -1;
     });
-    if (!rows.length) { wrap.innerHTML = '<div class="empty">Nothing to show for this filter.</div>'; return; }
-    rows.slice(0, 80).forEach(function (q) {
-      var bucket = payBucket(q);
-      var row = document.createElement('div'); row.className = 'quote-row';
-      var label = document.createElement('span');
-      var detail = bucket === 'unpaid' ? (q.Status || 'Draft') : [q.Payment_Method, q.Payment_Ref, bucket === 'review' ? 'awaiting your check' : (q.Receipt_No || '')].filter(Boolean).join(' · ');
-      label.textContent = [q.Quote_ID, q.Customer_Name, detail].filter(Boolean).join(' · ');
-      var actions = document.createElement('div'); actions.className = 'quote-row-actions';
-      var amount = document.createElement('strong'); amount.textContent = fmt(bucket === 'manual' || bucket === 'toyyib' ? (q.Amount_Paid || q.Total) : q.Total); actions.appendChild(amount);
-      function btn(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); actions.appendChild(b); }
-      if (bucket === 'review') { btn('Confirm payment', function () { openPayRecord(q); }); btn('Reject', function () { rejectPayment(q); }); }
-      if (bucket === 'unpaid') { btn('Record payment', function () { openPayRecord(q); }); btn('Pay link', function () { copyPayLink(q.Quote_ID); }); }
-      if (bucket === 'unpaid' || bucket === 'review') btn('WhatsApp', function () { whatsappSaved(q); });
-      if (bucket === 'manual' || bucket === 'toyyib') { btn('Receipt', function () { viewSavedQuote(q); }); btn('WhatsApp receipt', function () { whatsappSaved(q); }); }
-      if (bucket === 'manual') btn('Reset to unpaid', function () { resetPayment(q); });
-      row.appendChild(label); row.appendChild(actions); wrap.appendChild(row);
+    rows.sort(function (a, b) {
+      var da = dueOf(a), db = dueOf(b);
+      if (da.alert !== db.alert) return da.alert ? -1 : 1;
+      return String(da.due || '9999') < String(db.due || '9999') ? -1 : String(da.due || '9999') > String(db.due || '9999') ? 1 : 0;
     });
+    if (!rows.length) { wrap.innerHTML = '<div class="empty">' + (filter === 'due' ? 'Nothing due within a day, nothing overdue and no payment claims to check.' : 'Nothing to show for this filter.') + '</div>'; return; }
+    rows.slice(0, 100).forEach(function (q) {
+      try { wrap.appendChild(paymentRow(q)); } catch (err) { var e = document.createElement('div'); e.className = 'quote-row'; e.textContent = (q.Quote_ID || 'A payment') + ' could not be shown (' + err.message + ').'; wrap.appendChild(e); }
+    });
+  }
+  function paymentRow(q) {
+    var bucket = payBucket(q), due = dueOf(q);
+    var row = document.createElement('div'); row.className = 'quote-row' + (due.alert ? ' due-alert' : '');
+    var left = document.createElement('div'); left.className = 'quote-row-main';
+    var label = document.createElement('span');
+    var doc = bucket === 'manual' || bucket === 'toyyib' ? (q.Receipt_No || q.Invoice_No) : (q.Invoice_No || 'INV-' + q.Quote_ID);
+    var detail = bucket === 'unpaid' ? 'Unpaid' : [q.Payment_Method, q.Payment_Ref, bucket === 'review' ? 'awaiting your check' : ''].filter(Boolean).join(' · ');
+    label.textContent = [doc, q.Customer_Name, q.Customer_ID, detail].filter(Boolean).join(' · ');
+    left.appendChild(label);
+    if (due.label && bucket !== 'manual' && bucket !== 'toyyib') { var dl = document.createElement('small'); dl.className = 'due-label' + (due.alert ? ' due-alert-text' : ''); dl.textContent = due.label; left.appendChild(dl); }
+    var actions = document.createElement('div'); actions.className = 'quote-row-actions';
+    var amount = document.createElement('strong'); amount.textContent = fmt(bucket === 'manual' || bucket === 'toyyib' ? (q.Amount_Paid || q.Total) : q.Total); actions.appendChild(amount);
+    function btn(text, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', fn); actions.appendChild(b); }
+    if (bucket === 'review') { btn('Confirm payment', function () { openPayRecord(q); }); btn('Reject', function () { rejectPayment(q); }); }
+    if (bucket === 'unpaid') { btn('Record payment', function () { openPayRecord(q); }); btn('Pay link', function () { copyPayLink(q.Quote_ID); }); btn('Payment reminder', function () { followUpWhatsApp(q, 'reminder'); }); }
+    if (bucket === 'review') btn('WhatsApp', function () { whatsappSaved(q); });
+    if (bucket !== 'manual' && bucket !== 'toyyib') btn('Invoice', function () { viewSavedQuote(q); });
+    if (bucket === 'manual' || bucket === 'toyyib') { btn('Receipt', function () { viewSavedQuote(q); }); btn('WhatsApp receipt', function () { whatsappSaved(q); }); }
+    if (bucket === 'manual') btn('Reset to unpaid', function () { resetPayment(q); });
+    row.appendChild(left); row.appendChild(actions);
+    return row;
   }
   function openPayRecord(q) {
     payTarget = q;
@@ -780,45 +888,79 @@
     window.scrollTo(0, 0);
   }
 
+  /* ---------------- customer name lookup in forms ---------------- */
+  function setVal(id, v) { var el = document.getElementById(id); if (el && v != null && v !== '') el.value = v; }
+  function attachLookups() {
+    if (!Lookup || state.role !== 'owner' || state.lookupsAttached) return;
+    state.lookupsAttached = true;
+    var getList = savedCustomers;
+    Lookup.attach(document.getElementById('customer-name'), { getList: getList, onType: function () { state.quoteCustomerId = ''; }, onPick: function (c) {
+      document.getElementById('customer-name').value = c.name; setVal('customer-company', c.company); setVal('customer-email', c.email); setVal('customer-phone', c.phone);
+      state.quoteCustomerId = c.id; showMessage('Filled from ' + c.id + ' (' + c.type + ').', 'success');
+    } });
+    Lookup.attach(document.getElementById('enquiry-name'), { getList: getList, onType: function () { state.enquiryCustomerId = ''; }, onPick: function (c) {
+      document.getElementById('enquiry-name').value = c.name; setVal('enquiry-company', c.company); setVal('enquiry-email', c.email); setVal('enquiry-phone', c.phone);
+      state.enquiryCustomerId = c.id; showMessage('Filled from ' + c.id + ' (' + c.type + ').', 'success');
+    } });
+    Lookup.attach(document.getElementById('intake-name'), { getList: getList, onType: function () { state.intakeCustomerId = ''; }, onPick: function (c) {
+      document.getElementById('intake-name').value = c.name; setVal('intake-email', c.email); setVal('intake-phone', c.phone);
+      state.intakeCustomerId = c.id; showMessage('Filled from ' + c.id + ' (' + c.type + ').', 'success');
+    } });
+    Lookup.attach(document.getElementById('cust-name'), { getList: getList, onPick: function (c) {
+      var full = buildCustomers().filter(function (x) { return x.saved && x.id === c.id; })[0];
+      if (full) { openCustomerForm(full); showMessage(c.name + ' is already saved as ' + c.id + '. You are now editing that customer.', 'success'); }
+    } });
+  }
+
   /* ---------------- customers ---------------- */
   function pkey(v) { var d = String(v || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-9) : ''; }
   function lc(v) { return String(v || '').trim().toLowerCase(); }
   function num(v) { return Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')) || 0; }
-  function custMatches(c, email, phone, name) {
+  function custMatches(c, email, phone, name, id) {
+    if (c.saved && id && String(id).replace(/^'/, '') === c.id) return true;
     if (c.email && email && lc(c.email) === lc(email)) return true;
     if (c.phone && phone && pkey(c.phone) && pkey(c.phone) === pkey(phone)) return true;
     return !c.email && !c.phone && !!name && lc(c.name) === lc(name);
   }
   function buildCustomers() {
-    var list = (state.customers || []).map(function (r) { return { id: r.Customer_ID, saved: true, rec: r, name: r.Name || '', company: r.Company || '', email: r.Email || '', phone: r.Phone || '', address: r.Address || '', notes: r.Notes || '', archived: r.Status === 'Archived' }; });
+    var list = (state.customers || []).filter(function (r) { return r.Customer_ID; }).map(function (r) { return { id: String(r.Customer_ID).replace(/^'/, ''), saved: true, rec: r, name: r.Name || '', company: r.Company || '', email: r.Email || '', phone: r.Phone || '', address: r.Address || '', notes: r.Notes || '', type: r.Customer_Type || 'Prospect', sources: r.Sources || '', archived: r.Status === 'Archived' }; });
     var n = 0;
     function absorb(name, company, email, phone) {
       if (!name && !email && !phone) return;
       for (var i = 0; i < list.length; i++) if (custMatches(list[i], email, phone, name)) return;
-      list.push({ id: 'v' + (n++), saved: false, name: name || email || phone, company: company || '', email: email || '', phone: phone || '', address: '', notes: '' });
+      list.push({ id: 'v' + (n++), saved: false, name: name || email || phone, company: company || '', email: email || '', phone: phone || '', address: '', notes: '', type: '' });
     }
     (state.quotations || []).forEach(function (q) { absorb(q.Customer_Name, q.Customer_Company, q.Customer_Email, q.Customer_Phone); });
     (state.requests || []).forEach(function (r) { absorb(r.Name, r.Company, r.Email, r.Phone_WhatsApp); });
+    (state.intakeRequests || []).forEach(function (r) { if (r.Link_Status !== 'Deleted') absorb(intakeText(r.Customer_Name), '', intakeText(r.Customer_Email), intakeText(r.Customer_Phone)); });
     list.sort(function (a, b) { return lc(a.name) < lc(b.name) ? -1 : 1; });
     return list;
   }
   function historyFor(c) {
-    var quotes = (state.quotations || []).filter(function (q) { return custMatches(c, q.Customer_Email, q.Customer_Phone, q.Customer_Name); });
-    var reqs = (state.requests || []).filter(function (r) { return custMatches(c, r.Email, r.Phone_WhatsApp, r.Name); });
-    return { quotes: quotes, requests: reqs };
+    var quotes = (state.quotations || []).filter(function (q) { return custMatches(c, q.Customer_Email, q.Customer_Phone, q.Customer_Name, q.Customer_ID); });
+    var reqs = (state.requests || []).filter(function (r) { return custMatches(c, r.Email, r.Phone_WhatsApp, r.Name, r.Customer_ID); });
+    var intakes = (state.intakeRequests || []).filter(function (r) { return r.Link_Status !== 'Deleted' && custMatches(c, intakeText(r.Customer_Email), intakeText(r.Customer_Phone), intakeText(r.Customer_Name), r.Customer_ID); });
+    return { quotes: quotes, requests: reqs, intakes: intakes };
   }
   function renderCustomers() {
     var wrap = document.getElementById('customer-list'); if (!wrap) return; wrap.textContent = '';
     var q = lc(document.getElementById('customer-search').value);
+    var typeSel = document.getElementById('customer-type-filter'), type = typeSel ? typeSel.value : '';
     var all = buildCustomers();
     var pick = document.getElementById('quote-customer-pick');
     if (pick) { pick.textContent = ''; var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Start from a customer…'; pick.appendChild(o0); all.forEach(function (c) { var o = document.createElement('option'); o.value = c.id; o.textContent = c.name + (c.company ? ' · ' + c.company : ''); pick.appendChild(o); }); }
-    var rows = all.filter(function (c) { return [c.name, c.company, c.email, c.phone].join(' ').toLowerCase().indexOf(q) !== -1; });
-    if (!rows.length) { wrap.innerHTML = '<div class="empty">No customers yet. Add one, or they appear automatically from requests and quotations.</div>'; }
+    var rows = all.filter(function (c) {
+      if (type && c.type !== type) return false;
+      return [c.name, c.company, c.email, c.phone, c.saved ? c.id : ''].join(' ').toLowerCase().indexOf(q) !== -1;
+    });
+    var unsaved = all.filter(function (c) { return !c.saved; }).length;
+    if (!rows.length) { wrap.innerHTML = '<div class="empty">' + (all.length ? 'No customers match.' : 'No customers yet. Add one, or they appear automatically from enquiries, forms and quotations.') + '</div>'; }
+    if (unsaved && !type) { var hint = document.createElement('p'); hint.className = 'fine-print'; hint.textContent = unsaved + ' from older records have no customer ID yet. Press Update from records to add them.'; wrap.appendChild(hint); }
     rows.forEach(function (c) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'customer-item' + (state.selectedCustomer === c.id ? ' selected' : '');
       var s1 = document.createElement('strong'); s1.textContent = c.name + (c.saved ? '' : '  · not saved yet');
-      var s2 = document.createElement('span'); s2.textContent = [c.company, c.phone, c.email].filter(Boolean).join(' · ') || 'No contact details';
+      if (c.saved) { var badge = document.createElement('span'); badge.className = 'type-badge type-' + lc(c.type).replace(/\s+/g, '-'); badge.textContent = c.type; s1.appendChild(badge); }
+      var s2 = document.createElement('span'); s2.textContent = [c.saved ? c.id : '', c.company, c.phone, c.email].filter(Boolean).join(' · ') || 'No contact details';
       b.appendChild(s1); b.appendChild(s2);
       b.addEventListener('click', function () { state.selectedCustomer = c.id; renderCustomers(); });
       wrap.appendChild(b);
@@ -833,10 +975,11 @@
     var paid = 0, open = 0;
     h.quotes.forEach(function (q) { if (q.Payment_Status === 'Paid') paid += num(q.Amount_Paid || q.Total); else if (q.Accepted_At) open += num(q.Total); });
     var title = document.createElement('h3'); title.textContent = c.name; box.appendChild(title);
+    if (c.saved) { var idl = document.createElement('div'); idl.className = 'request-meta'; idl.textContent = c.id + ' · ' + c.type + (c.sources ? ' · came from ' + c.sources : ''); box.appendChild(idl); }
     var meta = document.createElement('div'); meta.className = 'request-meta'; meta.textContent = [c.company, c.phone, c.email, c.address].filter(Boolean).join(' · '); box.appendChild(meta);
     if (c.notes) { var nt = document.createElement('p'); nt.className = 'request-message'; nt.textContent = 'Notes: ' + c.notes; box.appendChild(nt); }
     var stats = document.createElement('div'); stats.className = 'cust-stats';
-    [['Requests', h.requests.length], ['Quotations', h.quotes.length], ['Total paid', fmt(paid)]].forEach(function (s) { var d = document.createElement('div'); var a = document.createElement('span'); a.textContent = s[0]; var b = document.createElement('strong'); b.textContent = s[1]; d.appendChild(a); d.appendChild(b); stats.appendChild(d); });
+    [['Requests', h.requests.length + h.intakes.length], ['Quotations', h.quotes.length], ['Total paid', fmt(paid)]].forEach(function (s) { var d = document.createElement('div'); var a = document.createElement('span'); a.textContent = s[0]; var b = document.createElement('strong'); b.textContent = s[1]; d.appendChild(a); d.appendChild(b); stats.appendChild(d); });
     box.appendChild(stats);
     if (open > 0) { var ow = document.createElement('p'); ow.className = 'request-meta'; ow.textContent = 'Invoiced and unpaid: ' + fmt(open); box.appendChild(ow); }
     var acts = document.createElement('div'); acts.className = 'cust-actions';
@@ -852,6 +995,7 @@
     var items = [];
     h.requests.forEach(function (r) { items.push({ t: new Date(r.Timestamp).getTime() || 0, kind: 'request', r: r }); });
     h.quotes.forEach(function (q) { items.push({ t: new Date(q.Created_At).getTime() || 0, kind: 'quote', q: q }); });
+    h.intakes.forEach(function (r) { items.push({ t: new Date(r.Created_At).getTime() || 0, kind: 'intake', r: r }); });
     items.sort(function (a, b) { return b.t - a.t; });
     var hd = document.createElement('h3'); hd.textContent = 'History'; hd.style.fontSize = '13px'; box.appendChild(hd);
     if (!items.length) { var em = document.createElement('div'); em.className = 'empty'; em.textContent = 'No history yet. Create a quotation to start one.'; box.appendChild(em); }
@@ -864,13 +1008,17 @@
         s.textContent = 'Request ' + (it.r.Reference || '') + ' · ' + (it.r.Status || 'New');
         sm.textContent = [it.r.Timestamp, it.r.Inquiry_Category, it.r.Selected_Product].filter(Boolean).join(' · ');
         ab('Quote this', function () { startQuote(it.r); });
+      } else if (it.kind === 'intake') {
+        s.textContent = 'Fill-up form ' + it.r.Intake_ID + ' · ' + it.r.Link_Status;
+        sm.textContent = [intakeWhen(it.r.Created_At), it.r.Product_Names].filter(Boolean).join(' · ');
+        ab('Open', function () { openIntakeRecord(it.r.Intake_ID); });
       } else {
         var q = it.q, items2 = []; try { items2 = JSON.parse(q.Line_Items_JSON || '[]'); } catch (ignore) {}
         s.textContent = q.Quote_ID + ' · ' + fmt(q.Total) + ' · ' + (q.Payment_Status || q.Status || 'Draft');
         sm.textContent = [String(q.Created_At || '').slice(0, 10), items2.map(function (l) { return l.description; }).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
         ab('Open', function () { openQuote(q); });
         ab('WhatsApp', function () { whatsappSaved(q); });
-        if (q.Payment_Status !== 'Paid') ab('Record payment', function () { showView('payments'); openPayRecord(q); });
+        if (q.Payment_Status !== 'Paid' && Billing && Billing.isAccepted(q)) ab('Record payment', function () { showView('payments'); openPayRecord(q); });
       }
       left.appendChild(s); left.appendChild(sm); row.appendChild(left); row.appendChild(act); box.appendChild(row);
     });
@@ -891,15 +1039,15 @@
     ev.preventDefault();
     var btn = this.querySelector('[type="submit"]'); btn.disabled = true;
     post('adminCustomerSave', { customer: { Customer_ID: document.getElementById('cust-id').value, Name: document.getElementById('cust-name').value.trim(), Company: document.getElementById('cust-company').value.trim(), Email: document.getElementById('cust-email').value.trim(), Phone: document.getElementById('cust-phone').value.trim(), Address: document.getElementById('cust-address').value.trim(), Notes: document.getElementById('cust-notes').value.trim() } })
-      .then(function (r) { showMessage('Customer saved.', 'success'); document.getElementById('customer-form').hidden = true; state.selectedCustomer = r.customer && r.customer.Customer_ID; loadData(); })
+      .then(function (r) { var id = r.customer && r.customer.Customer_ID; showMessage(r.merged ? 'Matched an existing customer (' + id + ') by email or phone, and updated their details.' : 'Customer saved as ' + (id || 'new') + '.', 'success'); document.getElementById('customer-form').hidden = true; state.selectedCustomer = id; loadData(); })
       .catch(function (err) { showMessage(err.message, 'error'); })
       .then(function () { btn.disabled = false; });
   }
   function startBlankQuote(c) {
-    startQuote({ Name: c ? c.name : '', Company: c ? c.company : '', Email: c ? c.email : '', Phone_WhatsApp: c ? c.phone : '' });
+    startQuote({ Name: c ? c.name : '', Company: c ? c.company : '', Email: c ? c.email : '', Phone_WhatsApp: c ? c.phone : '', Customer_ID: c && c.saved ? c.id : '' });
     document.getElementById('request-reference').value = '';
     document.getElementById('quote-context').textContent = c ? 'Direct quotation for ' + c.name + ' (outside the website)' : 'New direct quotation (outside the website)';
-    state.lines = [{ description: '', quantity: 1, unitPrice: 0 }]; renderLines();
+    state.lines = [{ description: '', quantity: 1, unitPrice: 0, note: '' }]; renderLines();
     document.getElementById('customer-name').focus();
   }
 
@@ -970,6 +1118,15 @@
     document.getElementById('quote-customer-pick').value = '';
   });
   document.getElementById('customer-search').addEventListener('input', renderCustomers);
+  document.getElementById('customer-type-filter').addEventListener('change', renderCustomers);
+  document.getElementById('quote-stage-filter').addEventListener('change', renderQuotes);
+  document.getElementById('rebuild-customers').addEventListener('click', function () {
+    if (!window.confirm('Go through every enquiry, fill-up form and quotation, give anyone missing a customer ID, and update Prospect / Customer / Repeating customer?\n\nExisting customers keep their IDs and details.')) return;
+    var b = this; b.disabled = true; b.textContent = 'Updating…';
+    post('adminCustomersRebuild', {}).then(function (r) { showMessage(r.message, 'success'); loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); })
+      .then(function () { b.disabled = false; b.textContent = 'Update from records'; });
+  });
   /* ---------------- new project requests (intake) ---------------- */
   var intakeLinks = {}; // links made in this browser session only (the sheet stores a scrambled copy)
   function intakeText(v) { return String(v == null ? '' : v).replace(/^'(?=[=+\-@])/, ''); }
@@ -1017,6 +1174,7 @@
     form.reset();
     document.getElementById('intake-days').value = 14;
     state.intakeEnquiryRef = prefill ? prefill.enquiryRef : '';
+    state.intakeCustomerId = prefill && prefill.customerId ? prefill.customerId : '';
     var from = document.getElementById('intake-from-enquiry');
     if (prefill) {
       document.getElementById('intake-name').value = prefill.customerName;
@@ -1035,7 +1193,9 @@
     if (!window.IntakePrefill) { showMessage('Reload the page to use this button.', 'error'); return; }
     var open = window.IntakePrefill.intakesFor(r.Reference, state.intakeRequests).filter(function (it) { return it.Link_Status === 'Link sent' || it.Link_Status === 'Submitted'; });
     if (open.length && !window.confirm(open[0].Intake_ID + ' (' + open[0].Link_Status + ') was already sent for ' + r.Reference + '. Send another fill-up form?\n\nTo replace it, delete it in New project requests first.')) return;
-    openIntakeForm(window.IntakePrefill.fromEnquiry(r, intakeProductChoices()));
+    var pre = window.IntakePrefill.fromEnquiry(r, intakeProductChoices());
+    if (pre) pre.customerId = String(r.Customer_ID || '').replace(/^'/, '');
+    openIntakeForm(pre);
   }
 
   function renderIntake() {
@@ -1044,14 +1204,28 @@
     var status = document.getElementById('intake-status-filter').value;
     var product = document.getElementById('intake-product-filter').value;
     var q = lc(document.getElementById('intake-search').value);
+    var acceptedRows = acceptedQuoteEntries().filter(function (e) {
+      if (status && status !== 'Quote accepted') return false;
+      if (product) return false;
+      return !q || e.hay.indexOf(q) !== -1;
+    });
+    acceptedRows.forEach(function (e) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'customer-item accepted-item' + (e.due.alert ? ' due-alert' : '') + (state.selectedIntake === e.key ? ' selected' : '');
+      var s1 = document.createElement('strong'); s1.textContent = (e.q.Customer_Company || e.q.Customer_Name || 'Customer') + ' · ' + e.q.Quote_ID;
+      var s2 = document.createElement('span'); s2.textContent = ['Quote accepted', fmt(e.q.Total), e.due.label].filter(Boolean).join(' · ');
+      b.appendChild(s1); b.appendChild(s2);
+      b.addEventListener('click', function () { state.selectedIntake = e.key; renderIntake(); });
+      wrap.appendChild(b);
+    });
     var rows = (state.intakeRequests || []).filter(function (r) {
+      if (status === 'Quote accepted') return false;
       if (status && r.Link_Status !== status) return false;
       if (!status && (r.Link_Status === 'Deleted' || r.Link_Status === 'Superseded')) return false; // shown only under their own filter
       if (product && String(r.Products || '').split('|').map(function (x) { return x.trim(); }).indexOf(product) === -1) return false;
       var hay = [r.Intake_ID, r.Customer_Name, r.Customer_Email, r.Customer_Phone, intakeBusiness(r), r.Product_Names, r.Enquiry_Ref].join(' ').toLowerCase();
       return !q || hay.indexOf(q) !== -1;
     });
-    if (!rows.length) { var e = document.createElement('div'); e.className = 'empty'; e.textContent = (state.intakeRequests || []).length ? 'No requests match these filters.' : 'No project requests yet. Send an intake form to get started.'; wrap.appendChild(e); }
+    if (!rows.length && !acceptedRows.length) { var e = document.createElement('div'); e.className = 'empty'; e.textContent = (state.intakeRequests || []).length || acceptedQuoteEntries().length ? 'No requests match these filters.' : 'No project requests yet. Send an intake form to get started.'; wrap.appendChild(e); }
     rows.forEach(function (r) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'customer-item' + (state.selectedIntake === r.Intake_ID ? ' selected' : '');
       var s1 = document.createElement('strong'); s1.textContent = intakeText(intakeBusiness(r) || r.Customer_Name) + ' · ' + r.Intake_ID;
@@ -1060,8 +1234,68 @@
       b.addEventListener('click', function () { state.selectedIntake = r.Intake_ID; renderIntake(); });
       wrap.appendChild(b);
     });
+    var acc = acceptedQuoteEntries().filter(function (e) { return e.key === state.selectedIntake; })[0];
+    if (acc) { renderAcceptedDetail(acc.q); return; }
     var sel = (state.intakeRequests || []).filter(function (r) { return r.Intake_ID === state.selectedIntake; })[0];
     renderIntakeDetail(sel || null);
+  }
+  /** Accepted quotations (owner only), newest first, shown at the top of New project requests. */
+  function acceptedQuoteEntries() {
+    if (state.role !== 'owner' || !Billing) return [];
+    return (state.quotations || []).filter(function (q) { return Billing.isAccepted(q) && !/^(cancelled|declined)$/i.test(q.Status || ''); })
+      .sort(function (a, b) { return String(b.Accepted_At || b.Paid_At || '') < String(a.Accepted_At || a.Paid_At || '') ? -1 : 1; })
+      .map(function (q) { return { key: 'Q:' + q.Quote_ID, q: q, due: dueOf(q), hay: [q.Quote_ID, q.Invoice_No, q.Customer_Name, q.Customer_Company, q.Customer_Email, q.Customer_Phone, q.Customer_ID, q.Request_Reference].join(' ').toLowerCase() }; });
+  }
+  function renderAcceptedDetail(q) {
+    var box = document.getElementById('intake-detail'); box.textContent = '';
+    function add(tag, text, cls, parent) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; (parent || box).appendChild(n); return n; }
+    var due = dueOf(q);
+    var head = add('div', null, 'project-card-top');
+    add('h3', (q.Customer_Company || q.Customer_Name || 'Customer') + ' · ' + q.Quote_ID, null, head);
+    add('span', q.Payment_Status === 'Paid' ? 'Accepted · paid' : 'Quote accepted', 'badge submitted', head);
+    if (due.alert) add('p', 'Payment ' + due.label.toLowerCase() + '. Send a reminder or record the payment.', 'due-alert-text');
+    var ref = String(q.Request_Reference || '').replace(/^'/, '');
+    var intakes = ref && window.IntakePrefill ? window.IntakePrefill.intakesFor(ref, state.intakeRequests).filter(function (it) { return it.Link_Status !== 'Deleted'; }) : [];
+    var facts = add('div', null, 'intake-facts');
+    [['Customer', [q.Customer_Name, q.Customer_ID].filter(Boolean).join(' · ')], ['Company', q.Customer_Company], ['Email', q.Customer_Email], ['WhatsApp', q.Customer_Phone], ['Total', fmt(q.Total)],
+      ['Accepted', q.Accepted_At ? intakeWhen(q.Accepted_At) + (q.Accepted_By ? ' by ' + String(q.Accepted_By).replace(/^'/, '') : '') : ''], ['Invoice', q.Invoice_No || ('INV-' + q.Quote_ID)],
+      ['Payment', q.Payment_Status === 'Paid' ? 'Paid' + (q.Receipt_No ? ' · ' + q.Receipt_No : '') : due.label], ['From enquiry', ref], ['Fill-up forms', intakes.map(function (it) { return it.Intake_ID + ' (' + it.Link_Status + ')'; }).join(', ')]].forEach(function (f) {
+      if (!f[1]) return; var d = add('div', null, null, facts); add('span', f[0], null, d); add('strong', String(f[1]), null, d);
+    });
+    var lines = []; try { lines = JSON.parse(q.Line_Items_JSON || '[]'); } catch (ignore) {}
+    if (lines.length) {
+      var sec = add('div', null, 'intake-section'); add('h4', 'What was agreed', null, sec);
+      var ul = add('ul', null, 'accepted-lines', sec);
+      lines.forEach(function (l) { var li = add('li', (Number(l.quantity) || 1) + ' × ' + (l.description || 'Item') + ' · ' + fmt((Number(l.quantity) || 0) * (Number(l.unitPrice) || 0)), null, ul); if (l.note) add('small', l.note, 'line-note', li); });
+    }
+    var acts = add('div', null, 'cust-actions');
+    function btn(text, cls, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 'button small ' + cls; b.textContent = text; b.addEventListener('click', fn); acts.appendChild(b); return b; }
+    btn(q.Payment_Status === 'Paid' ? 'View receipt' : 'View invoice', 'ghost', function () { viewSavedQuote(q); });
+    if (q.Payment_Status !== 'Paid') {
+      btn('Record payment', 'primary', function () { showView('payments'); openPayRecord(q); });
+      if (q.Payment_Status !== 'Pending Verification') btn('Payment reminder', 'whatsapp', function () { followUpWhatsApp(q, 'reminder'); });
+    }
+    if (ref) btn('Open enquiry ' + ref, 'ghost', function () { openEnquiry(ref); });
+    intakes.forEach(function (it) { btn('Open ' + it.Intake_ID, 'ghost', function () { state.selectedIntake = it.Intake_ID; renderIntake(); }); });
+    if (q.Customer_ID) btn('Open customer', 'ghost', function () { state.selectedCustomer = String(q.Customer_ID).replace(/^'/, ''); showView('customers'); renderCustomers(); });
+  }
+  /** Build quotation from a fill-up form: customer details from the form (or its enquiry), one line per product. */
+  function startQuoteFromIntake(r) {
+    var a = intakeAnswers(r).answers || {};
+    var ref = intakeText(r.Enquiry_Ref);
+    var enquiry = ref ? (state.requests || []).filter(function (x) { return String(x.Reference || '') === ref; })[0] : null;
+    var products = String(r.Product_Names || r.Products || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+    var base = enquiry ? Object.assign({}, enquiry) : {};
+    base.Reference = ref;
+    base.Name = intakeText(a.q_your_name) || intakeText(r.Customer_Name) || base.Name || '';
+    base.Company = intakeText(a.q_business_name) || base.Company || '';
+    base.Email = intakeText(a.q_email) || intakeText(r.Customer_Email) || base.Email || '';
+    base.Phone_WhatsApp = intakeText(a.q_phone) || intakeText(r.Customer_Phone) || base.Phone_WhatsApp || '';
+    base.Customer_ID = intakeText(r.Customer_ID) || base.Customer_ID || '';
+    if (!enquiry) { base.Selected_Product = products[0] || 'Custom project'; base.Requested_Features = ''; }
+    startQuote(base);
+    if (!enquiry && products.length > 1) { products.slice(1).forEach(function (p) { var prod = state.products.filter(function (x) { return x.Product_Name === p; })[0]; var t = prod ? tierList(prod)[0] : null; addLine(p + (t ? ' — ' + t.name : ''), 1, t ? parsePrice(t.price) : 0); }); renderLines(); }
+    document.getElementById('quote-context').textContent = 'From fill-up form ' + r.Intake_ID + (ref ? ' · Request ' + ref : '');
   }
 
   function renderIntakeDetail(r) {
@@ -1083,7 +1317,8 @@
     var open = r.Link_Status === 'Link sent' || r.Link_Status === 'Expired';
     if (owner && intakeLinks[r.Intake_ID] && r.Link_Status === 'Link sent') btn('Show link', 'ghost', function () { showIntakeLink(r, intakeLinks[r.Intake_ID]); });
     if (owner && open) btn('Make a replacement link', 'ghost', function () { replaceIntakeLink(r); });
-    if (owner && r.Link_Status === 'Submitted') btn('Send updated form', 'primary', function () { resendIntake(r); });
+    if (owner && r.Link_Status !== 'Deleted' && r.Link_Status !== 'Superseded') btn('Build quotation', 'primary', function () { startQuoteFromIntake(r); });
+    if (owner && r.Link_Status === 'Submitted') btn('Send updated form', 'ghost', function () { resendIntake(r); });
     if (owner && r.Link_Status !== 'Deleted' && r.Link_Status !== 'Superseded') btn('Delete', 'ghost danger', function () { deleteIntake(r); });
     if (owner && ['Closed', 'Deleted', 'Superseded'].indexOf(r.Link_Status) === -1) btn('Close request', 'ghost', function () {
       if (!window.confirm('Close ' + r.Intake_ID + '? ' + (r.Link_Status === 'Submitted' ? 'The answers stay here.' : 'The customer link will stop working.'))) return;
@@ -1188,7 +1423,8 @@
       notes: document.getElementById('intake-notes').value.trim(),
       sendEmail: document.getElementById('intake-send-email').checked,
       pageUrl: intakePageUrl(),
-      enquiryRef: state.intakeEnquiryRef || ''
+      enquiryRef: state.intakeEnquiryRef || '',
+      customerId: state.intakeCustomerId || ''
     };
     post('adminIntakeCreate', { intake: input }).then(function (res) {
       document.getElementById('intake-form').hidden = true;
@@ -1308,7 +1544,7 @@
   lineBody.addEventListener('input', function (ev) {
     var index = Number(ev.target.dataset.index), field = ev.target.dataset.field;
     if (!field || !state.lines[index]) return;
-    state.lines[index][field] = field === 'description' ? ev.target.value : Number(ev.target.value);
+    state.lines[index][field] = field === 'description' || field === 'note' ? ev.target.value : Number(ev.target.value);
     var tr = ev.target.closest('tr');
     if (tr) tr.children[3].firstChild.textContent = fmt((Number(state.lines[index].quantity) || 0) * (Number(state.lines[index].unitPrice) || 0));
     calculate();

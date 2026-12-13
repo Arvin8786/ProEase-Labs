@@ -37,7 +37,7 @@ var INTAKE_ = {
   STATUS_SUPERSEDED: 'Superseded' // a newer form with these answers filled in was sent; kept, hidden in the console
 };
 
-var INTAKE_REQUEST_HEADERS_ = ['Intake_ID', 'Token_Hash', 'Status', 'Created_At', 'Created_By', 'Expires_On', 'Customer_Name', 'Customer_Email', 'Customer_Phone', 'Products', 'Answers_JSON', 'Submitted_At', 'Opened_At', 'Notes', 'Timeline_JSON', 'Enquiry_Ref', 'Previous_ID', 'Prefill_JSON'];
+var INTAKE_REQUEST_HEADERS_ = ['Intake_ID', 'Token_Hash', 'Status', 'Created_At', 'Created_By', 'Expires_On', 'Customer_Name', 'Customer_Email', 'Customer_Phone', 'Products', 'Answers_JSON', 'Submitted_At', 'Opened_At', 'Notes', 'Timeline_JSON', 'Enquiry_Ref', 'Previous_ID', 'Prefill_JSON', 'Customer_ID'];
 var INTAKE_QUESTION_HEADERS_ = ['Section', 'Order', 'Question_ID', 'Label', 'Type', 'Options', 'Required', 'Applies_To', 'Show_If', 'Help_Text', 'Visible'];
 
 /* Seed rows. Applies_To blank = everyone. The product sections are examples to review and edit in the sheet. */
@@ -481,10 +481,16 @@ function intakeSubmit_(rec, body) {
     cache.put(dupKey, '1', INTAKE_.DUPLICATE_SECONDS);
     fresh.Customer_Name = fresh.Customer_Name || '';
     intakeNotifyOwner_(fresh, result);
-    return { ok: true, state: 'submitted', reference: fresh.Intake_ID };
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }
+  // The customer's own answers update the shared customer list (after the lock is released).
+  if (typeof syncCustomer_ === 'function') {
+    fresh.Answers_JSON = stored;
+    var customerId = syncCustomer_(intakeCustomerInfo_(fresh));
+    if (customerId && customerId !== fresh.Customer_ID) { try { intakeSetFields_(fresh._row, { Customer_ID: customerId }); } catch (ignore) {} }
+  }
+  return { ok: true, state: 'submitted', reference: fresh.Intake_ID };
 }
 
 function intakeOwnerEmail_() {
@@ -585,9 +591,10 @@ function intakeCreate_(body) {
   if (!pageUrl) throw new Error('Set intake_page_url (or payment_page_url) in Company_Profile so links can be made.');
   var enquiryRef = intakeEnquiryRef_(input.enquiryRef);
   var who = intakeWho_(body);
+  var customerId = typeof syncCustomer_ === 'function' ? syncCustomer_({ customerId: cleanText_(input.customerId, 40), name: name, email: email, phone: phone, source: 'Intake form' }) : '';
   var made = intakeInsert_({
     Expires_On: "'" + expires, Customer_Name: safeCell_(name), Customer_Email: safeCell_(email), Customer_Phone: safeCell_(phone),
-    Products: products.join(' | '), Notes: safeCell_(cleanText_(input.notes, 2000)), Enquiry_Ref: enquiryRef
+    Products: products.join(' | '), Notes: safeCell_(cleanText_(input.notes, 2000)), Enquiry_Ref: enquiryRef, Customer_ID: customerId
   }, who, (enquiryRef ? 'Link created from enquiry ' + enquiryRef : 'Link created') + ', valid until ' + expires);
   var link = pageUrl + '?i=' + encodeURIComponent(made.id) + '&t=' + made.token;
   var emailed = false;
@@ -635,7 +642,7 @@ function intakeResend_(rec, body) {
   var made = intakeInsert_({
     Expires_On: "'" + expires, Customer_Name: safeCell_(String(rec.Customer_Name || '').replace(/^'/, '')), Customer_Email: safeCell_(String(rec.Customer_Email || '').replace(/^'/, '')),
     Customer_Phone: safeCell_(String(rec.Customer_Phone || '').replace(/^'/, '')), Products: String(rec.Products || ''), Notes: safeCell_(String(rec.Notes || '').replace(/^'/, '')),
-    Enquiry_Ref: String(rec.Enquiry_Ref || ''), Previous_ID: rec.Intake_ID, Prefill_JSON: JSON.stringify(earlier)
+    Enquiry_Ref: String(rec.Enquiry_Ref || ''), Previous_ID: rec.Intake_ID, Prefill_JSON: JSON.stringify(earlier), Customer_ID: String(rec.Customer_ID || '')
   }, who, 'Updated form sent with the answers from ' + rec.Intake_ID + ' filled in, valid until ' + expires);
   intakeSetFields_(rec._row, { Status: INTAKE_.STATUS_SUPERSEDED, Timeline_JSON: intakeEvent_(rec, 'Replaced by ' + made.id + ' (updated form sent)', who) });
   var link = pageUrl + '?i=' + encodeURIComponent(made.id) + '&t=' + made.token;

@@ -41,7 +41,7 @@ const ctx = {
       return f === 'yyMMdd' ? p.year.slice(2) + p.month + p.day : f === 'yyyy-MM-dd' ? `${p.year}-${p.month}-${p.day}` : `${p.day} ${mon} ${p.year}`; } }
 };
 vm.createContext(ctx);
-['Seed.gs', 'Code.gs', 'Documents.gs', 'Payments.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
+['Seed.gs', 'Code.gs', 'Documents.gs', 'Payments.gs', 'Customers.gs'].forEach(f => vm.runInContext(fs.readFileSync(root + f, 'utf8'), ctx, { filename: f }));
 const run = c => vm.runInContext(c, ctx);
 const call = (obj) => JSON.parse(run('(function(o){return payAction_(o).text})')(obj));
 const post = (obj) => JSON.parse(run('(function(o){return doPost({postData:{contents:JSON.stringify(o)},parameter:{}}).text})')(obj));
