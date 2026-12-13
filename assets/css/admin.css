@@ -122,6 +122,8 @@ a{color:var(--blue)}
 .panel-head>div:first-child{flex:1 1 360px;min-width:0}
 .panel-head .section-tools{flex:0 1 auto}
 .panel-head>div:first-child p{max-width:760px}
+/* On phones .panel-head stacks in a column, where the 360px flex-basis above became a 360px height and left a blank gap under every panel heading. */
+@media(max-width:760px){.panel-head>div:first-child{flex-basis:auto}}
 
 /* buttons */
 .button{min-height:40px;padding:9px 15px;border-radius:9px;font-size:14px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
