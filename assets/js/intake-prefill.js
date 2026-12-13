@@ -1,4 +1,5 @@
-/* ProEase Labs - turn a website enquiry (Enquiries_&_Requests row) into "Send intake form" values.
+/* ProEase Labs - helpers for website/hand-added enquiries (Enquiries_&_Requests rows):
+   "Send fill-up form" values, linked intake forms, and the Reply on WhatsApp link.
    Pure functions, no DOM: the admin console uses them and tools/test_intake.js tests them in Node. */
 (function (root) {
   'use strict';
@@ -44,7 +45,34 @@
       .sort(function (a, b) { return String(b.Intake_ID).localeCompare(String(a.Intake_ID), 'en', { numeric: true }); });
   }
 
-  var api = { productSlugFor: productSlugFor, fromEnquiry: fromEnquiry, intakesFor: intakesFor };
+  /* WhatsApp number in wa.me form: digits only, Malaysian local numbers (01x...) get 60. '' if unusable. */
+  function whatsappNumber(value) {
+    var digits = String(value || '').replace(/\D/g, '');
+    if (digits.indexOf('00') === 0) digits = digits.slice(2);
+    else if (digits.indexOf('0') === 0) digits = '60' + digits.slice(1);
+    else if (/^1\d{8,9}$/.test(digits)) digits = '60' + digits;
+    return /^\d{8,15}$/.test(digits) ? digits : '';
+  }
+
+  /* Fallback when Company_Profile has no whatsapp_reply_message (same text as WHATSAPP_REPLY_DEFAULT_ in Code.gs). */
+  var WHATSAPP_REPLY_DEFAULT = 'Hi {first_name}, thank you for contacting {brand} (ref {reference}). How can I help you?';
+
+  function whatsappReplyText(enquiry, template, brand) {
+    var e = enquiry || {}, name = clean(e.Name, 120);
+    var values = { first_name: name.split(/\s+/)[0] || 'there', name: name || 'there', reference: clean(e.Reference, 40), brand: clean(brand, 80) || 'ProEase Labs' };
+    var text = clean(template, 1000) || WHATSAPP_REPLY_DEFAULT;
+    text = text.replace(/\{(first_name|name|reference|brand)\}/g, function (_, k) { return values[k]; });
+    return text.replace(/\s*\(ref \)/, '').replace(/\s{2,}/g, ' ').trim();
+  }
+
+  /* wa.me link that opens a chat with the customer and the reply typed in. null when there is no usable number. */
+  function whatsappReplyUrl(enquiry, template, brand) {
+    var number = whatsappNumber(clean((enquiry || {}).Phone_WhatsApp, 40));
+    if (!number) return null;
+    return 'https://wa.me/' + number + '?text=' + encodeURIComponent(whatsappReplyText(enquiry, template, brand));
+  }
+
+  var api = { productSlugFor: productSlugFor, fromEnquiry: fromEnquiry, intakesFor: intakesFor, whatsappNumber: whatsappNumber, whatsappReplyText: whatsappReplyText, whatsappReplyUrl: whatsappReplyUrl, WHATSAPP_REPLY_DEFAULT: WHATSAPP_REPLY_DEFAULT };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.IntakePrefill = api;
 })(typeof window !== 'undefined' ? window : this);

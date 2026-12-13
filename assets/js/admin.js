@@ -109,6 +109,7 @@
       state.intakeQuestions = data.intakeQuestions || [];
       state.inquiryCategories = data.inquiryCategories || [];
       state.enquiryChannels = data.enquiryChannels || [];
+      state.company = data.company || {};
       state.currency = (data.company && data.company.currency) || 'MYR';
       document.getElementById('feature-price-label').childNodes[0].textContent = 'Default charge (' + (state.currency === 'MYR' ? 'RM' : state.currency) + ')';
       document.getElementById('metric-projects').textContent = state.projects.length;
@@ -312,7 +313,7 @@
   /* Intake forms sent for this enquiry (linked by Enquiry_Ref on Intake_Requests). Visible to workers too. */
   function appendEnquiryIntakes(card, r) {
     if (!window.IntakePrefill) return;
-    var linked = window.IntakePrefill.intakesFor(r.Reference, state.intakeRequests);
+    var linked = window.IntakePrefill.intakesFor(r.Reference, state.intakeRequests).filter(function (it) { return it.Link_Status !== 'Deleted' && it.Link_Status !== 'Superseded'; });
     if (!linked.length) return;
     var box = document.createElement('div'); box.className = 'request-intakes';
     var label = document.createElement('span'); label.textContent = 'Intake form:'; box.appendChild(label);
@@ -412,11 +413,16 @@
         saveNote.addEventListener('click', function () { saveRequestUpdate(r, statusSelect.value, noteInput.value.trim(), saveNote); });
         }
         var quoteAction = document.createElement('div'); quoteAction.className = 'request-actions';
-        var quoteHint = document.createElement('span'); quoteHint.className = 'request-meta'; quoteHint.textContent = 'Create a priced response'; quoteAction.appendChild(quoteHint);
+        var quoteHint = document.createElement('span'); quoteHint.className = 'request-meta'; quoteHint.textContent = 'Reply, send the fill-up form, or quote'; quoteAction.appendChild(quoteHint);
         var quoteButtons = document.createElement('div'); quoteButtons.className = 'request-buttons';
-        var intakeButton = document.createElement('button'); intakeButton.type = 'button'; intakeButton.className = 'button ghost small'; intakeButton.textContent = 'Send intake form'; intakeButton.addEventListener('click', function () { sendIntakeForEnquiry(r); });
+        var company = (state.company || {});
+        var waUrl = window.IntakePrefill ? window.IntakePrefill.whatsappReplyUrl(r, company.whatsapp_reply_message, company.brand_name) : null;
+        var waButton = document.createElement('button'); waButton.type = 'button'; waButton.className = 'button whatsapp small';
+        if (waUrl) { waButton.textContent = 'Reply on WhatsApp'; waButton.title = 'Opens WhatsApp with a thank-you message you can edit before sending'; waButton.addEventListener('click', function () { window.open(waUrl, '_blank', 'noopener'); }); }
+        else { waButton.textContent = 'No WhatsApp number'; waButton.disabled = true; }
+        var intakeButton = document.createElement('button'); intakeButton.type = 'button'; intakeButton.className = 'button ghost small'; intakeButton.textContent = 'Send fill-up form'; intakeButton.addEventListener('click', function () { sendIntakeForEnquiry(r); });
         var quoteButton = document.createElement('button'); quoteButton.type = 'button'; quoteButton.className = 'button primary small'; quoteButton.textContent = 'Build quotation'; quoteButton.addEventListener('click', function () { startQuote(r); });
-        quoteButtons.appendChild(intakeButton); quoteButtons.appendChild(quoteButton);
+        quoteButtons.appendChild(waButton); quoteButtons.appendChild(intakeButton); quoteButtons.appendChild(quoteButton);
         quoteAction.appendChild(quoteButtons); card.appendChild(quoteAction);
       } else if (r.Follow_Up_Notes) {
         var workerNote = document.createElement('p'); workerNote.className = 'request-meta'; workerNote.textContent = 'Follow-up: ' + r.Follow_Up_Notes; card.appendChild(workerNote);
@@ -731,13 +737,7 @@
       .then(function (r) { showMessage(r.message, 'success'); loadData(); })
       .catch(function (err) { showMessage(err.message, 'error'); });
   }
-  function normalizeWhatsAppNumber(value) {
-    var digits = String(value || '').replace(/\D/g, '');
-    if (digits.indexOf('00') === 0) digits = digits.slice(2);
-    else if (digits.indexOf('0') === 0) digits = '60' + digits.slice(1);
-    else if (/^1\d{8,9}$/.test(digits)) digits = '60' + digits;
-    return /^\d{8,15}$/.test(digits) ? digits : '';
-  }
+  function normalizeWhatsAppNumber(value) { return window.IntakePrefill.whatsappNumber(value); } // shared with intake-prefill.js
   function shareWhatsApp() {
     var waTab = window.open('about:blank', '_blank');
     if (!waTab) { showMessage('Allow pop-ups for this admin site, then try sharing again.', 'error'); return; }
@@ -984,7 +984,7 @@
   function intakeAnswers(r) { try { var a = JSON.parse(r.Answers_JSON || '{}'); return a && typeof a === 'object' ? a : {}; } catch (e) { return {}; } }
   function intakeTimeline(r) { try { var t = JSON.parse(r.Timeline_JSON || '[]'); return Array.isArray(t) ? t : []; } catch (e) { return []; } }
   function intakeBusiness(r) { var a = intakeAnswers(r).answers || {}; return intakeText(a.q_business_name || ''); }
-  function intakeBadgeClass(s) { return { 'Submitted': 'submitted', 'Expired': 'expired', 'Closed': 'closed' }[s] || 'sent'; }
+  function intakeBadgeClass(s) { return { 'Submitted': 'submitted', 'Expired': 'expired', 'Closed': 'closed', 'Deleted': 'closed', 'Superseded': 'closed' }[s] || 'sent'; }
   function intakeWhen(v) { var d = new Date(v); return isNaN(d.getTime()) ? intakeText(v) : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' }); }
   function intakeDay(ymd) { if (!ymd) return ''; var d = new Date(ymd + 'T12:00:00+08:00'); return isNaN(d.getTime()) ? ymd : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kuala_Lumpur' }); }
   function intakePageUrl() { try { var u = new URL('intake.html', location.href); return u.origin + u.pathname; } catch (e) { return ''; } }
@@ -1034,7 +1034,7 @@
   function sendIntakeForEnquiry(r) {
     if (!window.IntakePrefill) { showMessage('Reload the page to use this button.', 'error'); return; }
     var open = window.IntakePrefill.intakesFor(r.Reference, state.intakeRequests).filter(function (it) { return it.Link_Status === 'Link sent' || it.Link_Status === 'Submitted'; });
-    if (open.length && !window.confirm(open[0].Intake_ID + ' (' + open[0].Link_Status + ') was already sent for ' + r.Reference + '. Send another intake form?')) return;
+    if (open.length && !window.confirm(open[0].Intake_ID + ' (' + open[0].Link_Status + ') was already sent for ' + r.Reference + '. Send another fill-up form?\n\nTo replace it, delete it in New project requests first.')) return;
     openIntakeForm(window.IntakePrefill.fromEnquiry(r, intakeProductChoices()));
   }
 
@@ -1046,6 +1046,7 @@
     var q = lc(document.getElementById('intake-search').value);
     var rows = (state.intakeRequests || []).filter(function (r) {
       if (status && r.Link_Status !== status) return false;
+      if (!status && (r.Link_Status === 'Deleted' || r.Link_Status === 'Superseded')) return false; // shown only under their own filter
       if (product && String(r.Products || '').split('|').map(function (x) { return x.trim(); }).indexOf(product) === -1) return false;
       var hay = [r.Intake_ID, r.Customer_Name, r.Customer_Email, r.Customer_Phone, intakeBusiness(r), r.Product_Names, r.Enquiry_Ref].join(' ').toLowerCase();
       return !q || hay.indexOf(q) !== -1;
@@ -1072,7 +1073,7 @@
     add('h3', intakeText(intakeBusiness(r) || r.Customer_Name) + ' · ' + r.Intake_ID, null, head);
     add('span', r.Link_Status, 'badge ' + intakeBadgeClass(r.Link_Status), head);
     var facts = add('div', null, 'intake-facts');
-    [['Customer', intakeText(r.Customer_Name)], ['From enquiry', intakeText(r.Enquiry_Ref)], ['Email', intakeText(r.Customer_Email)], ['WhatsApp', intakeText(r.Customer_Phone)], ['For', r.Product_Names], ['Link sent', intakeWhen(r.Created_At) + (r.Created_By ? ' by ' + r.Created_By : '')], ['Valid until', intakeDay(r.Expires_On)], ['Opened', r.Opened_At ? intakeWhen(r.Opened_At) : 'Not yet'], ['Submitted', r.Submitted_At ? intakeWhen(r.Submitted_At) : 'Not yet']].forEach(function (f) {
+    [['Customer', intakeText(r.Customer_Name)], ['From enquiry', intakeText(r.Enquiry_Ref)], ['Replaces', intakeText(r.Previous_ID)], ['Replaced by', ((state.intakeRequests || []).filter(function (x) { return x.Previous_ID === r.Intake_ID; })[0] || {}).Intake_ID || ''], ['Email', intakeText(r.Customer_Email)], ['WhatsApp', intakeText(r.Customer_Phone)], ['For', r.Product_Names], ['Link sent', intakeWhen(r.Created_At) + (r.Created_By ? ' by ' + r.Created_By : '')], ['Valid until', intakeDay(r.Expires_On)], ['Opened', r.Opened_At ? intakeWhen(r.Opened_At) : 'Not yet'], ['Submitted', r.Submitted_At ? intakeWhen(r.Submitted_At) : 'Not yet']].forEach(function (f) {
       if (!f[1]) return; var d = add('div', null, null, facts); add('span', f[0], null, d); add('strong', f[1], null, d);
     });
     var acts = add('div', null, 'cust-actions no-print');
@@ -1082,7 +1083,9 @@
     var open = r.Link_Status === 'Link sent' || r.Link_Status === 'Expired';
     if (owner && intakeLinks[r.Intake_ID] && r.Link_Status === 'Link sent') btn('Show link', 'ghost', function () { showIntakeLink(r, intakeLinks[r.Intake_ID]); });
     if (owner && open) btn('Make a replacement link', 'ghost', function () { replaceIntakeLink(r); });
-    if (owner && r.Link_Status !== 'Closed') btn('Close request', 'ghost', function () {
+    if (owner && r.Link_Status === 'Submitted') btn('Send updated form', 'primary', function () { resendIntake(r); });
+    if (owner && r.Link_Status !== 'Deleted' && r.Link_Status !== 'Superseded') btn('Delete', 'ghost danger', function () { deleteIntake(r); });
+    if (owner && ['Closed', 'Deleted', 'Superseded'].indexOf(r.Link_Status) === -1) btn('Close request', 'ghost', function () {
       if (!window.confirm('Close ' + r.Intake_ID + '? ' + (r.Link_Status === 'Submitted' ? 'The answers stay here.' : 'The customer link will stop working.'))) return;
       updateIntake(r, { close: true }, 'Request closed.');
     });
@@ -1123,6 +1126,27 @@
     intakeTimeline(r).slice().reverse().forEach(function (ev) { var li = add('li', ev.what + ' ', null, ul); add('small', intakeWhen(ev.at) + (ev.who ? ' · ' + ev.who : ''), null, li); });
   }
 
+  function resendIntake(r) {
+    var days = window.prompt('Send ' + (intakeText(r.Customer_Name) || 'the customer') + ' a new link with the answers from ' + r.Intake_ID + ' already filled in?\n\nThey change what is needed and send it again. ' + r.Intake_ID + ' is kept but its link stays closed.\n\nValid for how many days?', '14');
+    if (days === null) return;
+    post('adminIntakeResend', { intakeId: r.Intake_ID, intake: { expiryDays: Number(days) || 14, pageUrl: intakePageUrl() } })
+      .then(function (res) {
+        showMessage('Updated form ready. The earlier answers are filled in for the customer.', 'success');
+        state.selectedIntake = res.intake && res.intake.Intake_ID;
+        loadData(); showIntakeLink(res.intake, res.link);
+      }).catch(function (err) { showMessage(err.message, 'error'); });
+  }
+  function deleteIntake(r) {
+    var who = intakeText(r.Customer_Name) || 'this customer';
+    var msg = 'Delete ' + r.Intake_ID + ' for ' + who + '?\n\n' + (r.Link_Status === 'Submitted' ? 'It disappears from this list and the answers stay in the Intake_Requests tab.' : 'Its link stops working.') +
+      (r.Enquiry_Ref ? ' You can then send a fresh fill-up form from request ' + intakeText(r.Enquiry_Ref) + '.' : '');
+    if (!window.confirm(msg)) return;
+    post('adminIntakeDelete', { intakeId: r.Intake_ID }).then(function () {
+      showMessage(r.Intake_ID + ' deleted.' + (r.Enquiry_Ref ? ' Send a fresh form from request ' + intakeText(r.Enquiry_Ref) + ' under Requests.' : ''), 'success');
+      state.selectedIntake = '';
+      loadData();
+    }).catch(function (err) { showMessage(err.message, 'error'); });
+  }
   function updateIntake(r, changes, done) {
     post('adminIntakeUpdate', { intakeId: r.Intake_ID, intake: changes })
       .then(function () { showMessage(done, 'success'); loadData(); })

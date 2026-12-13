@@ -397,6 +397,9 @@ function updateRequest_(input) {
   return { ok: true, Reference: reference, Status: status };
 }
 
+/** Default for Company_Profile whatsapp_reply_message (also the fallback in assets/js/intake-prefill.js). */
+var WHATSAPP_REPLY_DEFAULT_ = 'Hi {first_name}, thank you for contacting {brand} (ref {reference}). How can I help you?';
+
 /** How a hand-logged enquiry reached you. Saved as Source_Page "Manual: <channel>". */
 var MANUAL_ENQUIRY_CHANNELS_ = ['Phone call', 'WhatsApp', 'Walk-in', 'Email', 'Social media', 'Referral', 'Event', 'Other'];
 
@@ -865,6 +868,9 @@ function setupSheets() {
       currentCategories.unshift(SEED.websiteInquiryCategory);
       company.getRange(categoryRow, 2).setValue(currentCategories.join(' | '));
     }
+  }
+  if (companyKeys.indexOf('whatsapp_reply_message') === -1) {
+    company.appendRow(['whatsapp_reply_message', WHATSAPP_REPLY_DEFAULT_, 'Text for Reply on WhatsApp in the admin Requests tab. {first_name}, {name}, {reference} and {brand} are filled in.']);
   }
   if (companyKeys.indexOf('website_inquiry_category') === -1) {
     company.appendRow(['website_inquiry_category', SEED.websiteInquiryCategory, 'Inquiry category used for website and e-commerce project requests.']);
