@@ -56,6 +56,7 @@
       });
   }
   function signOut(show) {
+    document.dispatchEvent(new CustomEvent('proease:signout'));
     state.token = '';
     state.role = '';
     sessionStorage.removeItem('proease_admin_session');
@@ -883,10 +884,13 @@
     document.querySelectorAll('[data-view]').forEach(function (el) { el.classList.toggle('view-hidden', el.getAttribute('data-view') !== view); });
     document.querySelectorAll('.admin-nav-link').forEach(function (item) { item.classList.toggle('active', item.getAttribute('data-view-link') === view); });
     var f = document.querySelector('.console-foot'); if (f) f.classList.toggle('view-hidden', view !== 'quotations');
-    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'], intake: ['New project requests', 'Send intake forms and read the answers.'] }[view];
+    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'], intake: ['New project requests', 'Send intake forms and read the answers.'], bijak: ['BijakLearn Junior', 'The BijakLearn Junior admin console.'] }[view];
     if (T) { document.getElementById('page-title').textContent = T[0]; document.getElementById('page-sub').textContent = T[1]; }
     window.scrollTo(0, 0);
+    document.dispatchEvent(new CustomEvent('proease:view', { detail: { view: view } }));
   }
+  // Used by assets/js/bijak-admin-tab.js (BijakLearn Junior tab). Owner-only actions are also checked on the server.
+  window.ProEaseAdmin = { post: post, isOwner: function () { return state.role === 'owner'; } };
 
   /* ---------------- customer name lookup in forms ---------------- */
   function setVal(id, v) { var el = document.getElementById(id); if (el && v != null && v !== '') el.value = v; }

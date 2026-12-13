@@ -202,7 +202,8 @@ function requireSession_(token) {
 
 function ownerOnlyAction_(action) {
   return ['adminQuoteMarkAccepted', 'adminCustomersRebuild', 'adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage', 'adminEnquiryAdd'].indexOf(action) !== -1 ||
-    (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(action) !== -1);
+    (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(action) !== -1) ||
+    (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(action) !== -1);
 }
 
 function workerLogin_(body) {
@@ -278,6 +279,7 @@ function adminAction_(body) {
     };
   }
   if (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return intakeAdminAction_(body);
+  if (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return bijakAdminAction_(body);
   if (body.action === 'adminProjectSave') return saveProject_(body.project || {});
   if (body.action === 'adminUserSave') return saveWorker_(body.user || {});
   if (body.action === 'adminFeatureSave') return saveWebsiteFeature_(body.feature || {});
@@ -864,6 +866,9 @@ function onOpen() {
     .addItem('Authorize quotation email', 'authorizeQuotationEmail')
     .addItem('Payments setup (DuitNow / ToyyibPay)', 'paymentsSetup')
     .addItem('Check DuitNow QR', 'testDuitnowQr')
+    .addSeparator()
+    .addItem('BijakLearn Junior: connect', 'configureBijakBridge')
+    .addItem('BijakLearn Junior: check connection', 'checkBijakBridge')
     .addToUi();
 }
 

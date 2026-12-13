@@ -1,0 +1,16 @@
+/* ProEase Labs admin – BijakLearn Junior tab. The console itself is styled inside its own shadow root. */
+.bijak-panel .panel-head{margin-bottom:14px}
+.bijak-status{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid var(--line);border-radius:99px;background:var(--surface-soft);color:var(--muted);font-size:12.5px;font-weight:750;white-space:nowrap}
+.bijak-status:before{content:"";width:7px;height:7px;border-radius:50%;background:#98a2b3}
+.bijak-status.ok{color:#067647;border-color:#abefc6;background:#ecfdf3}.bijak-status.ok:before{background:#22a06b}
+.bijak-status.busy:before{background:var(--blue);animation:bijak-pulse 1s ease-in-out infinite}
+.bijak-status.error{color:var(--red);border-color:#fecdca;background:#fef3f2}.bijak-status.error:before{background:#d92d20}
+@keyframes bijak-pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.bijak-status.busy:before{animation:none}}
+.bijak-empty{padding:22px;border:1px dashed var(--line-2);border-radius:12px;background:var(--surface-soft);color:var(--ink-2);font-size:14px;line-height:1.6}
+.bijak-empty h3{margin:0 0 6px;font-size:17px;color:var(--ink)}
+.bijak-empty p{margin:0 0 8px;color:var(--muted)}
+.bijak-empty ol{margin:8px 0 0;padding-left:20px}
+.bijak-empty li+li{margin-top:5px}
+#bijak-admin-host{display:block;min-height:320px}
+@media(max-width:760px){.bijak-panel{padding:12px}.bijak-panel .panel-head>div:first-child{flex-basis:auto}}
