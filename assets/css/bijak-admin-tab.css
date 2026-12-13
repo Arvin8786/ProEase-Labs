@@ -13,4 +13,4 @@
 .bijak-empty ol{margin:8px 0 0;padding-left:20px}
 .bijak-empty li+li{margin-top:5px}
 #bijak-admin-host{display:block;min-height:320px}
-@media(max-width:760px){.bijak-panel{padding:12px}.bijak-panel .panel-head>div:first-child{flex-basis:auto}}
+@media(max-width:760px){.bijak-panel{padding:12px}}
