@@ -65,6 +65,7 @@
         <a href="#customers-panel" data-view-link="customers" class="admin-nav-link" data-owner-only><span>☺</span>Customers</a>
         <a href="#quote-panel" data-view-link="quotations" class="admin-nav-link" data-owner-only><span>＄</span>Quotations</a>
         <a href="#payments-panel" data-view-link="payments" class="admin-nav-link" data-owner-only><span>✓</span>Payments</a>
+        <a href="#intake-panel" data-view-link="intake" class="admin-nav-link"><span>✎</span>New project requests</a>
         <a href="#projects-panel" data-view-link="projects" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
         <a href="#features-panel" data-view-link="features" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
         <a href="#users-panel" data-view-link="users" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
@@ -135,6 +136,31 @@
           <p class="user-code-help">Required for a new worker. Enter a new code here to reset an existing worker’s password.</p>
           <div class="project-actions"><button class="button primary" type="submit">Save worker</button></div>
         </form>
+      </section>
+      <section class="panel intake-panel" id="intake-panel" data-view="intake" aria-labelledby="intake-title">
+        <div class="panel-head"><div><span class="section-kicker">PROJECT INTAKE</span><h2 id="intake-title">New project requests</h2><p>Send a private one-time form, then read every answer here. Questions come from the Intake_Questions tab.</p></div><div class="section-tools"><select id="intake-status-filter" aria-label="Filter by link status"><option value="">All statuses</option><option>Link sent</option><option>Submitted</option><option>Closed</option><option>Expired</option></select><select id="intake-product-filter" aria-label="Filter by product"><option value="">All products</option></select><input id="intake-search" type="search" aria-label="Search project requests" placeholder="Search name, business, ID"><button class="button primary small" id="new-intake" type="button" data-owner-only>Send intake form</button></div></div>
+        <form id="intake-form" class="project-form" hidden>
+          <div class="project-form-head"><h3>Send intake form</h3><button class="button ghost small" id="cancel-intake" type="button">Cancel</button></div>
+          <div class="project-fields">
+            <label>Customer name<input id="intake-name" maxlength="120" required></label>
+            <label>Email<input id="intake-email" type="email" maxlength="160" placeholder="Email or WhatsApp needed"></label>
+            <label>WhatsApp number<input id="intake-phone" type="tel" maxlength="40" placeholder="e.g. 0123456789"></label>
+            <label>Link valid for (days)<input id="intake-days" type="number" min="1" max="90" value="14"></label>
+            <fieldset class="intake-products"><legend>Products the form is for</legend><div id="intake-product-options"></div></fieldset>
+            <label class="project-notes">Internal notes (not shown to the customer)<textarea id="intake-notes" rows="2" maxlength="2000"></textarea></label>
+            <label class="project-listing"><input id="intake-send-email" type="checkbox"> Email the link to the customer now</label>
+          </div>
+          <div class="project-actions"><button class="button primary" type="submit" id="intake-create">Create link</button></div>
+        </form>
+        <div id="intake-link-box" class="intake-link-box" hidden>
+          <p><strong>Link ready for <span id="intake-link-for"></span>.</strong> It works once. Copy it now: for safety only a scrambled copy is stored, so to send it again later make a replacement link.</p>
+          <input id="intake-link" readonly aria-label="Intake link">
+          <div class="quote-row-actions"><button type="button" class="button primary small" id="intake-copy">Copy link</button><button type="button" class="button ghost small" id="intake-email-btn">Send by email</button><button type="button" class="button whatsapp small" id="intake-wa">WhatsApp</button><button type="button" class="button ghost small" id="intake-link-close">Done</button></div>
+        </div>
+        <div class="customer-split">
+          <div class="customer-list" id="intake-list"><div class="empty">Sign in and refresh to load project requests.</div></div>
+          <div class="customer-detail intake-detail" id="intake-detail"><div class="empty">Select a request to see the answers.</div></div>
+        </div>
       </section>
       <div class="workspace-grid">
         <section class="panel request-panel" id="request-panel" data-view="requests" aria-labelledby="requests-title">

@@ -105,6 +105,8 @@
       state.users = data.users || [];
       state.quotations = data.quotations || [];
       state.customers = data.customers || [];
+      state.intakeRequests = data.intakeRequests || [];
+      state.intakeQuestions = data.intakeQuestions || [];
       state.currency = (data.company && data.company.currency) || 'MYR';
       document.getElementById('feature-price-label').childNodes[0].textContent = 'Default charge (' + (state.currency === 'MYR' ? 'RM' : state.currency) + ')';
       document.getElementById('metric-projects').textContent = state.projects.length;
@@ -121,6 +123,8 @@
       renderQuotes();
       renderPayments();
       renderCustomers();
+      renderIntakeFilters();
+      renderIntake();
       showView(state.view || sessionStorage.getItem('proease_admin_view') || 'overview');
       setSyncStatus('Database synced successfully.');
       if (state.role === 'owner' && state.adminVersion < 2) showMessage('Database synced. Update the sheet script to enable website feature pricing, request status updates, invoices and receipts.', 'error');
@@ -701,7 +705,7 @@
     document.querySelectorAll('[data-view]').forEach(function (el) { el.classList.toggle('view-hidden', el.getAttribute('data-view') !== view); });
     document.querySelectorAll('.admin-nav-link').forEach(function (item) { item.classList.toggle('active', item.getAttribute('data-view-link') === view); });
     var f = document.querySelector('.console-foot'); if (f) f.classList.toggle('view-hidden', view !== 'quotations');
-    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'] }[view];
+    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'], intake: ['New project requests', 'Send intake forms and read the answers.'] }[view];
     if (T) { document.getElementById('page-title').textContent = T[0]; document.getElementById('page-sub').textContent = T[1]; }
     window.scrollTo(0, 0);
   }
@@ -896,6 +900,209 @@
     document.getElementById('quote-customer-pick').value = '';
   });
   document.getElementById('customer-search').addEventListener('input', renderCustomers);
+  /* ---------------- new project requests (intake) ---------------- */
+  var intakeLinks = {}; // links made in this browser session only (the sheet stores a scrambled copy)
+  function intakeText(v) { return String(v == null ? '' : v).replace(/^'(?=[=+\-@])/, ''); }
+  function intakeProductChoices() {
+    var seen = {}, list = [];
+    function add(slug, name) { slug = String(slug || '').trim().toLowerCase(); if (!slug || seen[slug]) return; seen[slug] = true; list.push({ slug: slug, name: name || slug }); }
+    (state.products || []).forEach(function (p) { add(p.Slug, p.Product_Name); });
+    (state.projects || []).forEach(function (p) { add(p.Product_Slug || p.Project_ID, p.Project_Name); });
+    add('custom', 'Custom project');
+    return list;
+  }
+  function intakeAnswers(r) { try { var a = JSON.parse(r.Answers_JSON || '{}'); return a && typeof a === 'object' ? a : {}; } catch (e) { return {}; } }
+  function intakeTimeline(r) { try { var t = JSON.parse(r.Timeline_JSON || '[]'); return Array.isArray(t) ? t : []; } catch (e) { return []; } }
+  function intakeBusiness(r) { var a = intakeAnswers(r).answers || {}; return intakeText(a.q_business_name || ''); }
+  function intakeBadgeClass(s) { return { 'Submitted': 'submitted', 'Expired': 'expired', 'Closed': 'closed' }[s] || 'sent'; }
+  function intakeWhen(v) { var d = new Date(v); return isNaN(d.getTime()) ? intakeText(v) : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuala_Lumpur' }); }
+  function intakeDay(ymd) { if (!ymd) return ''; var d = new Date(ymd + 'T12:00:00+08:00'); return isNaN(d.getTime()) ? ymd : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kuala_Lumpur' }); }
+  function intakePageUrl() { try { var u = new URL('intake.html', location.href); return u.origin + u.pathname; } catch (e) { return ''; } }
+
+  function renderIntakeFilters() {
+    var sel = document.getElementById('intake-product-filter'), keep = sel.value;
+    sel.textContent = '';
+    var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'All products'; sel.appendChild(o0);
+    var names = {};
+    (state.intakeRequests || []).forEach(function (r) {
+      var slugs = String(r.Products || '').split('|'), labels = String(r.Product_Names || '').split('|');
+      slugs.forEach(function (s, i) { s = s.trim(); if (s) names[s] = (labels[i] || s).trim(); });
+    });
+    Object.keys(names).sort().forEach(function (s) { var o = document.createElement('option'); o.value = s; o.textContent = names[s]; sel.appendChild(o); });
+    sel.value = names[keep] ? keep : '';
+    if (!document.getElementById('intake-form').hidden) return; // keep ticks while the form is open
+    var box = document.getElementById('intake-product-options'); box.textContent = '';
+    intakeProductChoices().forEach(function (p) {
+      var lab = document.createElement('label'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = p.slug;
+      lab.appendChild(cb); lab.appendChild(document.createTextNode(p.name)); box.appendChild(lab);
+    });
+  }
+
+  function renderIntake() {
+    var wrap = document.getElementById('intake-list'); if (!wrap) return;
+    wrap.textContent = '';
+    var status = document.getElementById('intake-status-filter').value;
+    var product = document.getElementById('intake-product-filter').value;
+    var q = lc(document.getElementById('intake-search').value);
+    var rows = (state.intakeRequests || []).filter(function (r) {
+      if (status && r.Link_Status !== status) return false;
+      if (product && String(r.Products || '').split('|').map(function (x) { return x.trim(); }).indexOf(product) === -1) return false;
+      var hay = [r.Intake_ID, r.Customer_Name, r.Customer_Email, r.Customer_Phone, intakeBusiness(r), r.Product_Names].join(' ').toLowerCase();
+      return !q || hay.indexOf(q) !== -1;
+    });
+    if (!rows.length) { var e = document.createElement('div'); e.className = 'empty'; e.textContent = (state.intakeRequests || []).length ? 'No requests match these filters.' : 'No project requests yet. Send an intake form to get started.'; wrap.appendChild(e); }
+    rows.forEach(function (r) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'customer-item' + (state.selectedIntake === r.Intake_ID ? ' selected' : '');
+      var s1 = document.createElement('strong'); s1.textContent = intakeText(intakeBusiness(r) || r.Customer_Name) + ' · ' + r.Intake_ID;
+      var s2 = document.createElement('span'); s2.textContent = [r.Link_Status, r.Product_Names, r.Link_Status === 'Submitted' ? 'Sent ' + intakeWhen(r.Submitted_At) : 'Until ' + intakeDay(r.Expires_On)].filter(Boolean).join(' · ');
+      b.appendChild(s1); b.appendChild(s2);
+      b.addEventListener('click', function () { state.selectedIntake = r.Intake_ID; renderIntake(); });
+      wrap.appendChild(b);
+    });
+    var sel = (state.intakeRequests || []).filter(function (r) { return r.Intake_ID === state.selectedIntake; })[0];
+    renderIntakeDetail(sel || null);
+  }
+
+  function renderIntakeDetail(r) {
+    var box = document.getElementById('intake-detail'); box.textContent = '';
+    function add(tag, text, cls, parent) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; (parent || box).appendChild(n); return n; }
+    if (!r) { add('div', 'Select a request to see the answers.', 'empty'); return; }
+    var owner = state.role === 'owner';
+    var head = add('div', null, 'project-card-top');
+    add('h3', intakeText(intakeBusiness(r) || r.Customer_Name) + ' · ' + r.Intake_ID, null, head);
+    add('span', r.Link_Status, 'badge ' + intakeBadgeClass(r.Link_Status), head);
+    var facts = add('div', null, 'intake-facts');
+    [['Customer', intakeText(r.Customer_Name)], ['Email', intakeText(r.Customer_Email)], ['WhatsApp', intakeText(r.Customer_Phone)], ['For', r.Product_Names], ['Link sent', intakeWhen(r.Created_At) + (r.Created_By ? ' by ' + r.Created_By : '')], ['Valid until', intakeDay(r.Expires_On)], ['Opened', r.Opened_At ? intakeWhen(r.Opened_At) : 'Not yet'], ['Submitted', r.Submitted_At ? intakeWhen(r.Submitted_At) : 'Not yet']].forEach(function (f) {
+      if (!f[1]) return; var d = add('div', null, null, facts); add('span', f[0], null, d); add('strong', f[1], null, d);
+    });
+    var acts = add('div', null, 'cust-actions no-print');
+    function btn(text, cls, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 'button small ' + cls; b.textContent = text; b.addEventListener('click', fn); acts.appendChild(b); return b; }
+    btn('Print or download as PDF', 'ghost', function () { document.body.classList.add('printing-intake'); window.print(); setTimeout(function () { document.body.classList.remove('printing-intake'); }, 500); });
+    var open = r.Link_Status === 'Link sent' || r.Link_Status === 'Expired';
+    if (owner && intakeLinks[r.Intake_ID] && r.Link_Status === 'Link sent') btn('Show link', 'ghost', function () { showIntakeLink(r, intakeLinks[r.Intake_ID]); });
+    if (owner && open) btn('Make a replacement link', 'ghost', function () { replaceIntakeLink(r); });
+    if (owner && r.Link_Status !== 'Closed') btn('Close request', 'ghost', function () {
+      if (!window.confirm('Close ' + r.Intake_ID + '? ' + (r.Link_Status === 'Submitted' ? 'The answers stay here.' : 'The customer link will stop working.'))) return;
+      updateIntake(r, { close: true }, 'Request closed.');
+    });
+
+    var saved = intakeAnswers(r), answers = saved.answers || {};
+    if (saved.layout && saved.layout.length) {
+      saved.layout.forEach(function (s) {
+        var sec = add('div', null, 'intake-section'); add('h4', s.section, null, sec);
+        var dl = add('dl', null, null, sec);
+        s.items.forEach(function (it) {
+          var v = answers[it.id]; if (v == null || v === '') return;
+          add('dt', it.label, null, dl);
+          add('dd', Array.isArray(v) ? v.map(intakeText).join(', ') : (v === true ? 'Yes' : intakeText(v)), null, dl);
+        });
+      });
+    } else {
+      add('p', r.Link_Status === 'Submitted' ? 'No answers were saved.' : 'Waiting for the customer to fill in the form.', 'muted');
+    }
+
+    var notesSec = add('div', null, 'intake-section'); add('h4', 'Internal notes', null, notesSec);
+    if (owner) {
+      var ta = document.createElement('textarea'); ta.rows = 3; ta.maxLength = 2000; ta.value = intakeText(r.Notes); notesSec.appendChild(ta);
+      var row = add('div', null, 'intake-admin-row no-print', notesSec);
+      var save = document.createElement('button'); save.type = 'button'; save.className = 'button primary small'; save.textContent = 'Save notes';
+      save.addEventListener('click', function () { updateIntake(r, { notes: ta.value.trim() }, 'Notes saved.'); });
+      row.appendChild(save);
+      if (open) {
+        var lab = document.createElement('label'); lab.textContent = 'Valid until';
+        var dt = document.createElement('input'); dt.type = 'date'; dt.value = r.Expires_On || ''; dt.min = todayStr(); lab.appendChild(dt); row.appendChild(lab);
+        var saveDate = document.createElement('button'); saveDate.type = 'button'; saveDate.className = 'button ghost small'; saveDate.textContent = 'Change expiry';
+        saveDate.addEventListener('click', function () { if (dt.value) updateIntake(r, { expiresOn: dt.value }, 'Expiry changed.'); });
+        row.appendChild(saveDate);
+      }
+    } else add('p', intakeText(r.Notes) || 'No notes.', 'muted', notesSec);
+
+    var tlSec = add('div', null, 'intake-section'); add('h4', 'Timeline', null, tlSec);
+    var ul = add('ul', null, 'intake-timeline', tlSec);
+    intakeTimeline(r).slice().reverse().forEach(function (ev) { var li = add('li', ev.what + ' ', null, ul); add('small', intakeWhen(ev.at) + (ev.who ? ' · ' + ev.who : ''), null, li); });
+  }
+
+  function updateIntake(r, changes, done) {
+    post('adminIntakeUpdate', { intakeId: r.Intake_ID, intake: changes })
+      .then(function () { showMessage(done, 'success'); loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  }
+
+  function showIntakeLink(r, link) {
+    intakeLinks[r.Intake_ID] = link;
+    state.intakeLinkFor = r;
+    document.getElementById('intake-link-for').textContent = intakeText(r.Customer_Name) + ' (' + r.Intake_ID + ')';
+    document.getElementById('intake-link').value = link;
+    document.getElementById('intake-email-btn').hidden = !intakeText(r.Customer_Email);
+    document.getElementById('intake-wa').hidden = !normalizeWhatsAppNumber(intakeText(r.Customer_Phone));
+    document.getElementById('intake-link-box').hidden = false;
+    document.getElementById('intake-link-box').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function replaceIntakeLink(r) {
+    var days = window.prompt('Make a new link for ' + r.Intake_ID + '? The old link stops working straight away.\n\nValid for how many days?', '14');
+    if (days === null) return;
+    post('adminIntakeReplace', { intakeId: r.Intake_ID, intake: { expiryDays: Number(days) || 14, pageUrl: intakePageUrl() } })
+      .then(function (res) { showMessage('Replacement link made. The old link no longer works.', 'success'); state.selectedIntake = r.Intake_ID; loadData(); showIntakeLink(res.intake || r, res.link); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  }
+
+  document.getElementById('new-intake').addEventListener('click', function () {
+    document.getElementById('intake-form').reset();
+    document.getElementById('intake-days').value = 14;
+    document.getElementById('intake-form').hidden = false;
+    document.getElementById('intake-name').focus();
+  });
+  document.getElementById('cancel-intake').addEventListener('click', function () { document.getElementById('intake-form').hidden = true; });
+  document.getElementById('intake-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var products = Array.prototype.filter.call(document.querySelectorAll('#intake-product-options input'), function (x) { return x.checked; }).map(function (x) { return x.value; });
+    if (!products.length) { showMessage('Choose at least one product or Custom project.', 'error'); return; }
+    var button = document.getElementById('intake-create'); button.disabled = true; button.textContent = 'Creating…';
+    var input = {
+      customerName: document.getElementById('intake-name').value.trim(),
+      customerEmail: document.getElementById('intake-email').value.trim(),
+      customerPhone: document.getElementById('intake-phone').value.trim(),
+      expiryDays: Number(document.getElementById('intake-days').value) || 14,
+      products: products,
+      notes: document.getElementById('intake-notes').value.trim(),
+      sendEmail: document.getElementById('intake-send-email').checked,
+      pageUrl: intakePageUrl()
+    };
+    post('adminIntakeCreate', { intake: input }).then(function (res) {
+      document.getElementById('intake-form').hidden = true;
+      showMessage(res.emailed ? 'Link created and emailed to the customer.' : 'Link created. Copy it or send it from the box below.', 'success');
+      state.selectedIntake = res.intake && res.intake.Intake_ID;
+      loadData();
+      showIntakeLink(res.intake, res.link);
+    }).catch(function (err) { showMessage(err.message, 'error'); })
+      .then(function () { button.disabled = false; button.textContent = 'Create link'; });
+  });
+  document.getElementById('intake-copy').addEventListener('click', function () {
+    var link = document.getElementById('intake-link').value, r = state.intakeLinkFor;
+    var done = function () { showMessage('Link copied.', 'success'); if (r) post('adminIntakeLog', { intakeId: r.Intake_ID, kind: 'copied' }).catch(function () {}); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { window.prompt('Copy this link:', link); });
+    else window.prompt('Copy this link:', link);
+  });
+  document.getElementById('intake-email-btn').addEventListener('click', function () {
+    var r = state.intakeLinkFor; if (!r) return;
+    if (!window.confirm('Email the form link to ' + intakeText(r.Customer_Email) + '?')) return;
+    post('adminIntakeEmail', { intakeId: r.Intake_ID, link: document.getElementById('intake-link').value })
+      .then(function () { showMessage('Link emailed to ' + intakeText(r.Customer_Email) + '.', 'success'); loadData(); })
+      .catch(function (err) { showMessage(err.message, 'error'); });
+  });
+  document.getElementById('intake-wa').addEventListener('click', function () {
+    var r = state.intakeLinkFor; if (!r) return;
+    var phone = normalizeWhatsAppNumber(intakeText(r.Customer_Phone));
+    if (!phone) { showMessage('No valid WhatsApp number on this request.', 'error'); return; }
+    var first = intakeText(r.Customer_Name).split(/\s+/)[0] || '';
+    var text = 'Hi ' + first + ', thank you for your interest in ProEase Labs. Please tell us about your project using this private form:\n' + document.getElementById('intake-link').value;
+    window.open('https://wa.me/' + phone + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
+    post('adminIntakeLog', { intakeId: r.Intake_ID, kind: 'whatsapp' }).catch(function () {});
+  });
+  document.getElementById('intake-link-close').addEventListener('click', function () { document.getElementById('intake-link-box').hidden = true; });
+  ['intake-status-filter', 'intake-product-filter'].forEach(function (id) { document.getElementById(id).addEventListener('change', renderIntake); });
+  document.getElementById('intake-search').addEventListener('input', renderIntake);
   document.getElementById('new-customer').addEventListener('click', function () { openCustomerForm(null); });
   document.getElementById('cancel-customer').addEventListener('click', function () { document.getElementById('customer-form').hidden = true; });
   document.getElementById('customer-form').addEventListener('submit', submitCustomer);
