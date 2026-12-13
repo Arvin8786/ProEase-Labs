@@ -66,12 +66,15 @@
       .catch(function (err) {
         var msg = clean(err && err.message);
         setStatus('Not connected', 'error');
-        if (/not connected yet|LABS_BRIDGE_OFF|not set up in BijakLearn/i.test(String(err && err.message))) {
-          showEmpty('Connect BijakLearn Junior', 'The BijakLearn Junior console opens here once the two Apps Script projects share a connection key.', [
+        var raw = String(err && err.message);
+        if (/Unknown admin action|not connected yet|LABS_BRIDGE_OFF|not set up in BijakLearn/i.test(raw)) {
+          var steps = [
             'In this Google Sheet: ProEase CMS > BijakLearn Junior: connect. Copy the key it shows.',
             'In BijakLearn Junior\'s Apps Script: Project Settings > Script Properties > add LABS_BRIDGE_SECRET with that key, add LabsBridge.gs, and deploy.',
             'Come back here and press Reload.'
-          ]);
+          ];
+          if (/Unknown admin action/i.test(raw)) steps.unshift('In this sheet\'s Apps Script: add BijakLearn.gs and the updated Code.gs, then deploy a new version.');
+          showEmpty('Connect BijakLearn Junior', 'The BijakLearn Junior console opens here once the two Apps Script projects share a connection key.', steps);
         } else {
           showEmpty('BijakLearn Junior is not reachable', msg + ' Nothing was changed.', null);
         }
