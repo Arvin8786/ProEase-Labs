@@ -11,11 +11,15 @@
   function publicCopy(value) {
     if (typeof value === 'string') {
       return value
+        // "an SAP environment" reads better as "an enterprise ERP environment".
+        .replace(/\b(an?)\s+(?:S[A]P|Or[a]cle)\b/gi, function (m, art) { return (art.charAt(0) === 'A' ? 'An' : 'an') + ' enterprise ERP'; })
         .replace(/\bS[A]P\b/gi, 'enterprise platforms')
         .replace(/\bOr[a]cle\b/gi, 'enterprise platforms')
         // "SAP or Oracle" would otherwise read "enterprise platforms or enterprise platforms".
-        .replace(/enterprise platforms(\s*(?:\/|or|and|,)\s*enterprise platforms)+/gi, 'enterprise platforms')
-        .replace(/\benterprise\s+enterprise platforms/gi, 'enterprise platforms');
+        .replace(/enterprise platforms((?:\s*(?:\/|or|and|,)\s*|\s+)enterprise platforms)+/gi, 'enterprise platforms')
+        .replace(/\benterprise\s+enterprise (platforms|ERP)/gi, 'enterprise $1')
+        // A label or sentence that started with the name keeps its capital letter.
+        .replace(/(^|[.!?:]\s+)enterprise (platforms|ERP)/g, function (m, pre, w) { return pre + 'Enterprise ' + w; });
     }
     if (Array.isArray(value)) return value.map(publicCopy);
     if (value && typeof value === 'object') {
