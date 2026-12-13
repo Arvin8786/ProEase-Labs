@@ -35,7 +35,7 @@ var INTAKE_ = {
   STATUS_CLOSED: 'Closed'
 };
 
-var INTAKE_REQUEST_HEADERS_ = ['Intake_ID', 'Token_Hash', 'Status', 'Created_At', 'Created_By', 'Expires_On', 'Customer_Name', 'Customer_Email', 'Customer_Phone', 'Products', 'Answers_JSON', 'Submitted_At', 'Opened_At', 'Notes', 'Timeline_JSON'];
+var INTAKE_REQUEST_HEADERS_ = ['Intake_ID', 'Token_Hash', 'Status', 'Created_At', 'Created_By', 'Expires_On', 'Customer_Name', 'Customer_Email', 'Customer_Phone', 'Products', 'Answers_JSON', 'Submitted_At', 'Opened_At', 'Notes', 'Timeline_JSON', 'Enquiry_Ref'];
 var INTAKE_QUESTION_HEADERS_ = ['Section', 'Order', 'Question_ID', 'Label', 'Type', 'Options', 'Required', 'Applies_To', 'Show_If', 'Help_Text', 'Visible'];
 
 /* Seed rows. Applies_To blank = everyone. The product sections are examples to review and edit in the sheet. */
@@ -560,6 +560,7 @@ function intakeCreate_(body) {
   if (!expires || expires < ymdKL_(new Date())) throw new Error('The expiry date cannot be in the past.');
   var pageUrl = intakePageUrl_(input.pageUrl);
   if (!pageUrl) throw new Error('Set intake_page_url (or payment_page_url) in Company_Profile so links can be made.');
+  var enquiryRef = intakeEnquiryRef_(input.enquiryRef);
   var who = intakeWho_(body);
   var token = intakeNewToken_();
   var sheet = intakeSheet_();
@@ -572,7 +573,8 @@ function intakeCreate_(body) {
       Intake_ID: id, Token_Hash: intakeHash_(id, token), Status: INTAKE_.STATUS_SENT, Created_At: new Date(), Created_By: who,
       Expires_On: "'" + expires, Customer_Name: safeCell_(name), Customer_Email: safeCell_(email), Customer_Phone: safeCell_(phone),
       Products: products.join(' | '), Answers_JSON: '', Submitted_At: '', Opened_At: '', Notes: safeCell_(cleanText_(input.notes, 2000)),
-      Timeline_JSON: JSON.stringify([{ at: new Date().toISOString(), who: who, what: 'Link created, valid until ' + expires }])
+      Timeline_JSON: JSON.stringify([{ at: new Date().toISOString(), who: who, what: (enquiryRef ? 'Link created from enquiry ' + enquiryRef : 'Link created') + ', valid until ' + expires }]),
+      Enquiry_Ref: enquiryRef
     };
     var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
     sheet.appendRow(headers.map(function (h) { return record.hasOwnProperty(h) ? record[h] : ''; }));
@@ -583,6 +585,16 @@ function intakeCreate_(body) {
   var emailed = false;
   if (input.sendEmail && email) emailed = intakeSendEmail_(intakeFind_(id), link, who);
   return { ok: true, intake: intakeAdminRow_(id), link: link, emailed: emailed };
+}
+
+/** Optional link back to the website enquiry (Enquiries_&_Requests Reference) this form was sent for. */
+function intakeEnquiryRef_(value) {
+  var ref = cleanText_(value, 40).toUpperCase();
+  if (!ref) return '';
+  if (!/^[A-Z0-9][A-Z0-9-]{2,39}$/.test(ref)) throw new Error('That enquiry reference is not valid.');
+  var sheet = ss_().getSheetByName(CONFIG.TAB_ENQUIRIES);
+  if (!sheet || !findRowByValue_(sheet, 'Reference', ref)) throw new Error('Enquiry ' + ref + ' could not be found. Sync and try again.');
+  return ref;
 }
 
 function intakeReplace_(rec, body) {

@@ -141,6 +141,7 @@
         <div class="panel-head"><div><span class="section-kicker">PROJECT INTAKE</span><h2 id="intake-title">New project requests</h2><p>Send a private one-time form, then read every answer here. Questions come from the Intake_Questions tab.</p></div><div class="section-tools"><select id="intake-status-filter" aria-label="Filter by link status"><option value="">All statuses</option><option>Link sent</option><option>Submitted</option><option>Closed</option><option>Expired</option></select><select id="intake-product-filter" aria-label="Filter by product"><option value="">All products</option></select><input id="intake-search" type="search" aria-label="Search project requests" placeholder="Search name, business, ID"><button class="button primary small" id="new-intake" type="button" data-owner-only>Send intake form</button></div></div>
         <form id="intake-form" class="project-form" hidden>
           <div class="project-form-head"><h3>Send intake form</h3><button class="button ghost small" id="cancel-intake" type="button">Cancel</button></div>
+          <p class="intake-from-enquiry" id="intake-from-enquiry" role="status" hidden></p>
           <div class="project-fields">
             <label>Customer name<input id="intake-name" maxlength="120" required></label>
             <label>Email<input id="intake-email" type="email" maxlength="160" placeholder="Email or WhatsApp needed"></label>
@@ -243,6 +244,7 @@
     </section>
   </main>
   <script src="./assets/js/config.js"></script>
+  <script src="./assets/js/intake-prefill.js"></script>
   <script src="./assets/js/admin.js"></script>
 </body>
 </html>

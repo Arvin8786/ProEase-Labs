@@ -307,6 +307,33 @@
       }).catch(function (err) { showMessage(err.message, 'error'); })
       .then(function () { if (button) { button.disabled = false; button.textContent = 'Save update'; } });
   }
+  /* Intake forms sent for this enquiry (linked by Enquiry_Ref on Intake_Requests). Visible to workers too. */
+  function appendEnquiryIntakes(card, r) {
+    if (!window.IntakePrefill) return;
+    var linked = window.IntakePrefill.intakesFor(r.Reference, state.intakeRequests);
+    if (!linked.length) return;
+    var box = document.createElement('div'); box.className = 'request-intakes';
+    var label = document.createElement('span'); label.textContent = 'Intake form:'; box.appendChild(label);
+    linked.forEach(function (it) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'text-button';
+      b.textContent = it.Intake_ID + ' · ' + (it.Link_Status || it.Status || '');
+      b.addEventListener('click', function () { openIntakeRecord(it.Intake_ID); });
+      box.appendChild(b);
+    });
+    card.appendChild(box);
+  }
+  function openIntakeRecord(id) {
+    state.selectedIntake = id;
+    document.getElementById('intake-status-filter').value = '';
+    document.getElementById('intake-product-filter').value = '';
+    document.getElementById('intake-search').value = '';
+    renderIntake(); showView('intake');
+  }
+  function openEnquiry(reference) {
+    document.getElementById('request-status-filter').value = '';
+    document.getElementById('request-search').value = reference;
+    renderRequests(); showView('requests');
+  }
   function renderRequests() {
     var owner = state.role === 'owner';
     var rows = filteredRequests();
@@ -328,6 +355,7 @@
       detail.textContent = [r.Inquiry_Category, r.Selected_Product, r.Selected_Plan, r.Email || r.Phone_WhatsApp, r.Timestamp].filter(Boolean).join(' · '); card.appendChild(detail);
       if (r.Requested_Features) { var features = document.createElement('p'); features.className = 'request-features'; features.textContent = 'Requested features: ' + r.Requested_Features.split('|').map(function (v) { return v.trim(); }).filter(Boolean).join(' · '); card.appendChild(features); }
       if (r.Message_Requirements) { var note = document.createElement('p'); note.className = 'request-message'; note.textContent = r.Message_Requirements; card.appendChild(note); }
+      appendEnquiryIntakes(card, r);
       if (owner) {
         if (state.adminVersion >= 2) {
         var controls = document.createElement('div'); controls.className = 'request-controls';
@@ -346,8 +374,11 @@
         }
         var quoteAction = document.createElement('div'); quoteAction.className = 'request-actions';
         var quoteHint = document.createElement('span'); quoteHint.className = 'request-meta'; quoteHint.textContent = 'Create a priced response'; quoteAction.appendChild(quoteHint);
+        var quoteButtons = document.createElement('div'); quoteButtons.className = 'request-buttons';
+        var intakeButton = document.createElement('button'); intakeButton.type = 'button'; intakeButton.className = 'button ghost small'; intakeButton.textContent = 'Send intake form'; intakeButton.addEventListener('click', function () { sendIntakeForEnquiry(r); });
         var quoteButton = document.createElement('button'); quoteButton.type = 'button'; quoteButton.className = 'button primary small'; quoteButton.textContent = 'Build quotation'; quoteButton.addEventListener('click', function () { startQuote(r); });
-        quoteAction.appendChild(quoteButton); card.appendChild(quoteAction);
+        quoteButtons.appendChild(intakeButton); quoteButtons.appendChild(quoteButton);
+        quoteAction.appendChild(quoteButtons); card.appendChild(quoteAction);
       } else if (r.Follow_Up_Notes) {
         var workerNote = document.createElement('p'); workerNote.className = 'request-meta'; workerNote.textContent = 'Follow-up: ' + r.Follow_Up_Notes; card.appendChild(workerNote);
       }
@@ -931,11 +962,41 @@
     Object.keys(names).sort().forEach(function (s) { var o = document.createElement('option'); o.value = s; o.textContent = names[s]; sel.appendChild(o); });
     sel.value = names[keep] ? keep : '';
     if (!document.getElementById('intake-form').hidden) return; // keep ticks while the form is open
+    buildIntakeProductOptions([]);
+  }
+  function buildIntakeProductOptions(ticked) {
     var box = document.getElementById('intake-product-options'); box.textContent = '';
     intakeProductChoices().forEach(function (p) {
       var lab = document.createElement('label'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = p.slug;
+      cb.checked = (ticked || []).indexOf(p.slug) !== -1;
       lab.appendChild(cb); lab.appendChild(document.createTextNode(p.name)); box.appendChild(lab);
     });
+  }
+  /* Open "Send intake form" empty (prefill = null) or filled from an enquiry. The admin can edit before sending. */
+  function openIntakeForm(prefill) {
+    var form = document.getElementById('intake-form');
+    form.reset();
+    document.getElementById('intake-days').value = 14;
+    state.intakeEnquiryRef = prefill ? prefill.enquiryRef : '';
+    var from = document.getElementById('intake-from-enquiry');
+    if (prefill) {
+      document.getElementById('intake-name').value = prefill.customerName;
+      document.getElementById('intake-email').value = prefill.customerEmail;
+      document.getElementById('intake-phone').value = prefill.customerPhone;
+      from.textContent = 'From enquiry ' + prefill.enquiryRef + (prefill.selectedProduct && !prefill.productMatched ? '. "' + prefill.selectedProduct + '" is not in your product list, so Custom project is ticked.' : '.') + ' Check the details before you create the link.';
+      from.hidden = false;
+    } else { from.textContent = ''; from.hidden = true; }
+    buildIntakeProductOptions(prefill ? prefill.products : []);
+    document.getElementById('intake-link-box').hidden = true;
+    form.hidden = false;
+    showView('intake');
+    document.getElementById('intake-name').focus();
+  }
+  function sendIntakeForEnquiry(r) {
+    if (!window.IntakePrefill) { showMessage('Reload the page to use this button.', 'error'); return; }
+    var open = window.IntakePrefill.intakesFor(r.Reference, state.intakeRequests).filter(function (it) { return it.Link_Status === 'Link sent' || it.Link_Status === 'Submitted'; });
+    if (open.length && !window.confirm(open[0].Intake_ID + ' (' + open[0].Link_Status + ') was already sent for ' + r.Reference + '. Send another intake form?')) return;
+    openIntakeForm(window.IntakePrefill.fromEnquiry(r, intakeProductChoices()));
   }
 
   function renderIntake() {
@@ -947,7 +1008,7 @@
     var rows = (state.intakeRequests || []).filter(function (r) {
       if (status && r.Link_Status !== status) return false;
       if (product && String(r.Products || '').split('|').map(function (x) { return x.trim(); }).indexOf(product) === -1) return false;
-      var hay = [r.Intake_ID, r.Customer_Name, r.Customer_Email, r.Customer_Phone, intakeBusiness(r), r.Product_Names].join(' ').toLowerCase();
+      var hay = [r.Intake_ID, r.Customer_Name, r.Customer_Email, r.Customer_Phone, intakeBusiness(r), r.Product_Names, r.Enquiry_Ref].join(' ').toLowerCase();
       return !q || hay.indexOf(q) !== -1;
     });
     if (!rows.length) { var e = document.createElement('div'); e.className = 'empty'; e.textContent = (state.intakeRequests || []).length ? 'No requests match these filters.' : 'No project requests yet. Send an intake form to get started.'; wrap.appendChild(e); }
@@ -972,11 +1033,12 @@
     add('h3', intakeText(intakeBusiness(r) || r.Customer_Name) + ' · ' + r.Intake_ID, null, head);
     add('span', r.Link_Status, 'badge ' + intakeBadgeClass(r.Link_Status), head);
     var facts = add('div', null, 'intake-facts');
-    [['Customer', intakeText(r.Customer_Name)], ['Email', intakeText(r.Customer_Email)], ['WhatsApp', intakeText(r.Customer_Phone)], ['For', r.Product_Names], ['Link sent', intakeWhen(r.Created_At) + (r.Created_By ? ' by ' + r.Created_By : '')], ['Valid until', intakeDay(r.Expires_On)], ['Opened', r.Opened_At ? intakeWhen(r.Opened_At) : 'Not yet'], ['Submitted', r.Submitted_At ? intakeWhen(r.Submitted_At) : 'Not yet']].forEach(function (f) {
+    [['Customer', intakeText(r.Customer_Name)], ['From enquiry', intakeText(r.Enquiry_Ref)], ['Email', intakeText(r.Customer_Email)], ['WhatsApp', intakeText(r.Customer_Phone)], ['For', r.Product_Names], ['Link sent', intakeWhen(r.Created_At) + (r.Created_By ? ' by ' + r.Created_By : '')], ['Valid until', intakeDay(r.Expires_On)], ['Opened', r.Opened_At ? intakeWhen(r.Opened_At) : 'Not yet'], ['Submitted', r.Submitted_At ? intakeWhen(r.Submitted_At) : 'Not yet']].forEach(function (f) {
       if (!f[1]) return; var d = add('div', null, null, facts); add('span', f[0], null, d); add('strong', f[1], null, d);
     });
     var acts = add('div', null, 'cust-actions no-print');
     function btn(text, cls, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 'button small ' + cls; b.textContent = text; b.addEventListener('click', fn); acts.appendChild(b); return b; }
+    if (r.Enquiry_Ref) btn('Open enquiry ' + intakeText(r.Enquiry_Ref), 'ghost', function () { openEnquiry(intakeText(r.Enquiry_Ref)); });
     btn('Print or download as PDF', 'ghost', function () { document.body.classList.add('printing-intake'); window.print(); setTimeout(function () { document.body.classList.remove('printing-intake'); }, 500); });
     var open = r.Link_Status === 'Link sent' || r.Link_Status === 'Expired';
     if (owner && intakeLinks[r.Intake_ID] && r.Link_Status === 'Link sent') btn('Show link', 'ghost', function () { showIntakeLink(r, intakeLinks[r.Intake_ID]); });
@@ -1047,13 +1109,8 @@
       .catch(function (err) { showMessage(err.message, 'error'); });
   }
 
-  document.getElementById('new-intake').addEventListener('click', function () {
-    document.getElementById('intake-form').reset();
-    document.getElementById('intake-days').value = 14;
-    document.getElementById('intake-form').hidden = false;
-    document.getElementById('intake-name').focus();
-  });
-  document.getElementById('cancel-intake').addEventListener('click', function () { document.getElementById('intake-form').hidden = true; });
+  document.getElementById('new-intake').addEventListener('click', function () { openIntakeForm(null); });
+  document.getElementById('cancel-intake').addEventListener('click', function () { document.getElementById('intake-form').hidden = true; state.intakeEnquiryRef = ''; });
   document.getElementById('intake-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var products = Array.prototype.filter.call(document.querySelectorAll('#intake-product-options input'), function (x) { return x.checked; }).map(function (x) { return x.value; });
@@ -1067,10 +1124,12 @@
       products: products,
       notes: document.getElementById('intake-notes').value.trim(),
       sendEmail: document.getElementById('intake-send-email').checked,
-      pageUrl: intakePageUrl()
+      pageUrl: intakePageUrl(),
+      enquiryRef: state.intakeEnquiryRef || ''
     };
     post('adminIntakeCreate', { intake: input }).then(function (res) {
       document.getElementById('intake-form').hidden = true;
+      state.intakeEnquiryRef = '';
       showMessage(res.emailed ? 'Link created and emailed to the customer.' : 'Link created. Copy it or send it from the box below.', 'success');
       state.selectedIntake = res.intake && res.intake.Intake_ID;
       loadData();

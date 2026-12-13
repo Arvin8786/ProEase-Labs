@@ -346,4 +346,73 @@ t('the enquiry form still works next to the intake form', () => {
   const r = post({ name: 'Walk In', email: 'w@x.test', category: 'General', message: 'Hi' });
   assert.ok(r.ok, JSON.stringify(r));
 });
+
+// --- "Send intake form" from a website enquiry
+const Prefill = require('../assets/js/intake-prefill.js');
+const choices = [{ slug: 'proease-plus', name: 'ProEase+' }, { slug: 'bijaktutor', name: 'BijakTutor' }, { slug: 'flbymuhdisa', name: 'FL by Muhd Isa' }, { slug: 'custom', name: 'Custom project' }];
+t('prefill maps the enquiry product to a Products slug, else Custom project', () => {
+  assert.strictEqual(Prefill.productSlugFor('ProEase+', choices), 'proease-plus');
+  assert.strictEqual(Prefill.productSlugFor('  proease+ ', choices), 'proease-plus');
+  assert.strictEqual(Prefill.productSlugFor('bijaktutor', choices), 'bijaktutor');
+  assert.strictEqual(Prefill.productSlugFor('FLbyMuhdIsa', choices), 'flbymuhdisa');
+  assert.strictEqual(Prefill.productSlugFor('FL by Muhd Isa', choices), 'flbymuhdisa');
+  assert.strictEqual(Prefill.productSlugFor('Proease Plus', choices), 'proease-plus');
+  assert.strictEqual(Prefill.productSlugFor('Custom Project', choices), 'custom');
+  assert.strictEqual(Prefill.productSlugFor('', choices), 'custom');
+  assert.strictEqual(Prefill.productSlugFor('ProEase Studio', choices), 'custom');
+  assert.strictEqual(Prefill.productSlugFor('ProEase', choices), 'custom', 'a near name is not a match');
+});
+t('prefill copies name, email and WhatsApp from the enquiry and keeps its reference', () => {
+  const p = Prefill.fromEnquiry({ Reference: 'pel-261207-o6rw', Name: ' Aisyah Rahman ', Email: 'Aisyah@X.test', Phone_WhatsApp: "'+60 12-345 6789", Selected_Product: 'BijakTutor' }, choices);
+  assert.deepStrictEqual([p.enquiryRef, p.customerName, p.customerEmail, p.customerPhone, p.products.join()], ['PEL-261207-O6RW', 'Aisyah Rahman', 'aisyah@x.test', '+60 12-345 6789', 'bijaktutor']);
+  assert.ok(p.productMatched);
+  const q = Prefill.fromEnquiry({ Reference: 'PEL-1', Name: 'B', Selected_Product: 'Something New' }, choices);
+  assert.deepStrictEqual([q.products.join(), q.productMatched, q.customerEmail, q.customerPhone], ['custom', false, '', '']);
+  assert.ok(Prefill.fromEnquiry({ Selected_Product: 'Custom Project' }, choices).productMatched);
+});
+t('intakesFor finds the intake rows linked to an enquiry, newest first', () => {
+  const rows = [{ Intake_ID: 'INT-2026-009', Enquiry_Ref: 'PEL-A' }, { Intake_ID: 'INT-2026-010', Enquiry_Ref: 'pel-a' }, { Intake_ID: 'INT-2026-011', Enquiry_Ref: 'PEL-B' }, { Intake_ID: 'INT-2026-012' }];
+  assert.deepStrictEqual(Prefill.intakesFor('PEL-A', rows).map(r => r.Intake_ID), ['INT-2026-010', 'INT-2026-009']);
+  assert.deepStrictEqual(Prefill.intakesFor('', rows), []);
+});
+const enquiryRef = post({ name: 'Web Lead', email: 'lead@x.test', phone: '0123456789', category: 'General', product: 'BijakTutor', message: 'Need tutoring app' }).reference;
+t('an intake sent from an enquiry stores the enquiry reference and shows it to the console', () => {
+  assert.match(enquiryRef, /^PEL-\d{6}-[A-Z0-9]+$/);
+  const r = create({ customerName: 'Web Lead', customerEmail: 'lead@x.test', products: ['bijaktutor'], enquiryRef: enquiryRef.toLowerCase() });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(r.intake.Enquiry_Ref, enquiryRef);
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
+  assert.ok(JSON.parse(rowOf(r.intake.Intake_ID).Timeline_JSON)[0].what.includes('from enquiry ' + enquiryRef));
+  const d = admin('adminData');
+  assert.ok(d.requests.some(q => q.Reference === enquiryRef));
+  assert.deepStrictEqual(Prefill.intakesFor(enquiryRef, d.intakeRequests).map(x => x.Intake_ID), [r.intake.Intake_ID]);
+  // A replacement link keeps the link to the enquiry.
+  const rep = admin('adminIntakeReplace', { intakeId: r.intake.Intake_ID, intake: { expiryDays: 5 } });
+  assert.ok(rep.ok, JSON.stringify(rep));
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
+});
+t('an intake without an enquiry still works and leaves the reference empty', () => {
+  const r = create({ customerName: 'No Enquiry' });
+  assert.ok(r.ok);
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, '');
+});
+t('an unknown or malformed enquiry reference is refused and nothing is saved', () => {
+  const before = sheets['Intake_Requests'].rows.length;
+  assert.match(create({ enquiryRef: 'PEL-000000-ZZZZ' }).message, /could not be found/);
+  assert.match(create({ enquiryRef: '=HYPERLINK("x")' }).message, /not valid/);
+  assert.strictEqual(sheets['Intake_Requests'].rows.length, before);
+});
+t('team accounts cannot send an intake form from an enquiry', () => {
+  assert.strictEqual(admin('adminIntakeCreate', { intake: { customerName: 'X', customerEmail: 'x@x.test', products: ['custom'], enquiryRef } }, worker).error, 'FORBIDDEN');
+});
+t('an older Intake_Requests tab without Enquiry_Ref gets the column added on the next send', () => {
+  const s = sheets['Intake_Requests'];
+  const col = s.rows[0].indexOf('Enquiry_Ref');
+  assert.strictEqual(col, s.rows[0].length - 1);
+  s.rows.forEach(row => { row.length = col; });
+  const r = create({ customerName: 'Legacy Tab', enquiryRef });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(s.rows[0][col], 'Enquiry_Ref');
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
+});
 console.log(pass + ' passed');
