@@ -12,7 +12,10 @@
     if (typeof value === 'string') {
       return value
         .replace(/\bS[A]P\b/gi, 'enterprise platforms')
-        .replace(/\bOr[a]cle\b/gi, 'enterprise platforms');
+        .replace(/\bOr[a]cle\b/gi, 'enterprise platforms')
+        // "SAP or Oracle" would otherwise read "enterprise platforms or enterprise platforms".
+        .replace(/enterprise platforms(\s*(?:\/|or|and|,)\s*enterprise platforms)+/gi, 'enterprise platforms')
+        .replace(/\benterprise\s+enterprise platforms/gi, 'enterprise platforms');
     }
     if (Array.isArray(value)) return value.map(publicCopy);
     if (value && typeof value === 'object') {
