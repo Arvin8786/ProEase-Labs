@@ -923,7 +923,7 @@
     return !c.email && !c.phone && !!name && lc(c.name) === lc(name);
   }
   function buildCustomers() {
-    var list = (state.customers || []).filter(function (r) { return r.Customer_ID; }).map(function (r) { return { id: String(r.Customer_ID).replace(/^'/, ''), saved: true, rec: r, name: r.Name || '', company: r.Company || '', email: r.Email || '', phone: r.Phone || '', address: r.Address || '', notes: r.Notes || '', type: r.Customer_Type || 'Prospect', sources: r.Sources || '', archived: r.Status === 'Archived' }; });
+    var list = (state.customers || []).filter(function (r) { return r.Customer_ID; }).map(function (r) { return { id: String(r.Customer_ID).replace(/^'/, ''), saved: true, rec: r, name: r.Name || '', company: r.Company || '', email: r.Email || '', phone: r.Phone || '', address: r.Address || '', notes: r.Notes || '', type: r.Customer_Type || 'Enquiry', sources: r.Sources || '', archived: r.Status === 'Archived' }; });
     var n = 0;
     function absorb(name, company, email, phone) {
       if (!name && !email && !phone) return;
@@ -1121,7 +1121,7 @@
   document.getElementById('customer-type-filter').addEventListener('change', renderCustomers);
   document.getElementById('quote-stage-filter').addEventListener('change', renderQuotes);
   document.getElementById('rebuild-customers').addEventListener('click', function () {
-    if (!window.confirm('Go through every enquiry, fill-up form and quotation, give anyone missing a customer ID, and update Prospect / Customer / Repeating customer?\n\nExisting customers keep their IDs and details.')) return;
+    if (!window.confirm('Go through every enquiry, fill-up form and quotation, give anyone missing a customer ID, and update Enquiry / Prospect / Customer / Repeating customer?\n\nExisting customers keep their IDs and details.')) return;
     var b = this; b.disabled = true; b.textContent = 'Updating…';
     post('adminCustomersRebuild', {}).then(function (r) { showMessage(r.message, 'success'); loadData(); })
       .catch(function (err) { showMessage(err.message, 'error'); })

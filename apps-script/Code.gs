@@ -1118,7 +1118,7 @@ function saveCustomer_(input) {
       var idx = customerMatchIndex_(data.list, { name: name, email: email, phone: input.Phone });
       current = idx === -1 ? null : data.list[idx];
     }
-    var record = current || { Customer_ID: nextCustomerId_(data.list), Created_At: now, Customer_Type: 'Prospect', Accepted_Quotes: 0, Sources: '', Last_Activity: now };
+    var record = current || { Customer_ID: nextCustomerId_(data.list), Created_At: now, Customer_Type: 'Enquiry', Accepted_Quotes: 0, Sources: '', Last_Activity: now };
     record.Name = name; record.Company = cleanText_(input.Company, 160); record.Email = email;
     record.Phone = cleanText_(input.Phone, 50); record.Address = cleanText_(input.Address, 400); record.Notes = cleanText_(input.Notes, 2000);
     record.Status = /^archived$/i.test(String(input.Status || '')) ? 'Archived' : 'Active';
@@ -1126,7 +1126,7 @@ function saveCustomer_(input) {
     var sources = String(record.Sources || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
     if (sources.indexOf('Added in Customers') === -1 && !current) { sources.push('Added in Customers'); record.Sources = sources.join(' | '); }
     var n = acceptedCountFor_(record, sheetObjects_(CONFIG.TAB_QUOTES, 5000));
-    record.Accepted_Quotes = n; record.Customer_Type = customerTypeFor_(n);
+    record.Accepted_Quotes = n; record.Customer_Type = customerTypeFor_(n, record.Sources);
     saveCustomerRow_(data.sheet, record);
     var out = {}; Object.keys(record).forEach(function (k) { if (k !== '_row') out[k] = record[k]; });
     return { ok: true, customer: out, merged: !!(current && !givenId) };

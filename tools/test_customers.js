@@ -90,19 +90,20 @@ t('matching: by ID, then email (any case), then phone (last 9 digits), name only
   assert.strictEqual(m(list, { name: 'Walk In', email: 'new@x.test' }), -1, 'a different email is a different person');
   assert.strictEqual(m(list, { name: 'Ali' }), -1, 'name alone never joins a customer who has contact details');
 });
-t('type follows accepted quotations: 0 Prospect, 1 Customer, 2+ Repeating customer', () => {
+t('type: Enquiry, Prospect (form filled or quoted), Customer (1 accepted), Repeating customer (2+)', () => {
   const f = run('customerTypeFor_');
-  assert.deepStrictEqual([f(0), f(1), f(2), f(5)], ['Prospect', 'Customer', 'Repeating customer', 'Repeating customer']);
+  assert.deepStrictEqual([f(0, 'Website enquiry'), f(0, 'Enquiry (added by hand) | Intake form sent'), f(0, 'Website enquiry | Intake form filled'), f(0, 'Quotation'), f(0, ''), f(1, 'Website enquiry'), f(2, ''), f(5, 'Quotation')],
+    ['Enquiry', 'Enquiry', 'Prospect', 'Prospect', 'Enquiry', 'Customer', 'Repeating customer', 'Repeating customer']);
 });
 
 // ---------------- automatic feed ----------------
 let cWeb, cManual;
-t('website enquiry adds a Prospect with an ID and stamps it on the enquiry', () => {
+t('website enquiry adds an Enquiry with an ID and stamps it on the enquiry', () => {
   const r = post({ name: 'Aisyah Rahman', email: 'aisyah@x.test', phone: '0123456789', category: 'General', product: 'ProEase+', message: 'POS please' });
   assert.ok(r.ok, JSON.stringify(r));
   const c = customers(); assert.strictEqual(c.length, 1);
   cWeb = c[0].Customer_ID; assert.strictEqual(cWeb, 'CUS-0001');
-  assert.strictEqual(c[0].Customer_Type, 'Prospect'); assert.match(c[0].Sources, /Website enquiry/);
+  assert.strictEqual(c[0].Customer_Type, 'Enquiry'); assert.match(c[0].Sources, /Website enquiry/);
   assert.strictEqual(objects('Enquiries_&_Requests')[0].Customer_ID, cWeb);
 });
 t('the same person again (email in other case) does not make a duplicate', () => {
@@ -126,12 +127,23 @@ t('formula-like text is stored safely in Customers', () => {
   const nameCell = row[sheets['Customers'].rows[0].indexOf('Name')];
   assert.ok(typeof nameCell === 'object' && nameCell.text.startsWith('='), 'stored as text, not a formula');
 });
-t('intake form: picked customer ID is kept on the link; a new person is added', () => {
+let nurulLink;
+t('intake form: picked customer ID is kept on the link; a new person is added and stays an Enquiry until they fill it in', () => {
   const r = admin('adminIntakeCreate', { intake: { customerId: cWeb, customerName: 'Aisyah Rahman', customerEmail: 'aisyah@x.test', products: ['proease-plus'] } });
   assert.ok(r.ok, JSON.stringify(r)); assert.strictEqual(objects('Intake_Requests').find(x => x.Intake_ID === r.intake.Intake_ID).Customer_ID, cWeb);
   const n = admin('adminIntakeCreate', { intake: { customerName: 'Nurul Form', customerEmail: 'nurul@x.test', products: ['custom'] } });
   const id = objects('Intake_Requests').find(x => x.Intake_ID === n.intake.Intake_ID).Customer_ID;
-  assert.match(id, /^CUS-\d{4}$/); assert.strictEqual(byId(id).Name, 'Nurul Form'); assert.strictEqual(byId(id).Customer_Type, 'Prospect');
+  assert.match(id, /^CUS-\d{4}$/); assert.strictEqual(byId(id).Name, 'Nurul Form'); assert.strictEqual(byId(id).Customer_Type, 'Enquiry');
+  assert.strictEqual(byId(cWeb).Customer_Type, 'Enquiry', 'a form link alone does not make a Prospect');
+  nurulLink = n;
+});
+t('submitting the fill-up form makes them a Prospect, with their own answers filled in', () => {
+  const tok = /[?&]t=([a-f0-9]+)/.exec(nurulLink.link)[1];
+  const answers = { q_business_name: 'Nurul Bakery', q_your_name: 'Nurul Huda', q_email: 'nurul@x.test', q_phone: '0175556666', q_country: 'Malaysia', q_build: 'Online orders', q_cp_features: 'Online orders and pickup times', q_pdpa: true };
+  const r = post({ action: 'intakeSubmit', i: nurulLink.intake.Intake_ID, t: tok, answers });
+  assert.ok(r.ok, JSON.stringify(r));
+  const c = customers().find(x => x.Email === 'nurul@x.test');
+  assert.strictEqual(c.Customer_Type, 'Prospect'); assert.match(c.Sources, /Intake form filled/); assert.strictEqual(c.Phone, '0175556666'); assert.strictEqual(c.Company, 'Nurul Bakery');
 });
 t('team accounts cannot save customers, rebuild the list or mark quotes accepted', () => {
   assert.strictEqual(admin('adminCustomerSave', { customer: { Name: 'X', Email: 'x@x.test' } }, worker).error, 'FORBIDDEN');
@@ -155,13 +167,13 @@ t('a quotation keeps per-line notes (newlines kept, formulas neutralised, 500 ch
   assert.ok(r.ok, JSON.stringify(r)); Q1 = r.quote.Quote_ID;
   const lines = JSON.parse(quoteRow(Q1).Line_Items_JSON);
   assert.strictEqual(lines[0].note, "Two outlets\n=SUM(A1)"); assert.strictEqual(lines[1].note.length, 500);
-  assert.strictEqual(quoteRow(Q1).Customer_ID, cWeb);
+  assert.strictEqual(quoteRow(Q1).Customer_ID, cWeb); assert.strictEqual(byId(cWeb).Customer_Type, 'Prospect', 'quoted enquiry becomes a Prospect');
   const v = post({ action: 'payView', q: Q1, t: run('quoteToken_')(Q1) });
   assert.strictEqual(v.quote.lines[0].note, 'Two outlets\n=SUM(A1)');
 });
 t('a quotation for a new person adds them to Customers', () => {
   const r = saveQuote({ customerName: 'Quote Only', customerEmail: 'quoteonly@x.test', customerPhone: '' });
-  const id = quoteRow(r.quote.Quote_ID).Customer_ID; assert.match(id, /^CUS-\d{4}$/); assert.strictEqual(byId(id).Name, 'Quote Only');
+  const id = quoteRow(r.quote.Quote_ID).Customer_ID; assert.match(id, /^CUS-\d{4}$/); assert.strictEqual(byId(id).Name, 'Quote Only'); assert.strictEqual(byId(id).Customer_Type, 'Prospect');
 });
 t('owner marks a quotation accepted: invoice number, due date, ledger row, request Won, customer becomes Customer', () => {
   const r = admin('adminQuoteMarkAccepted', { quoteId: Q1, acceptedBy: 'Aisyah, by phone' });
@@ -242,6 +254,7 @@ t('rebuild adds people from older rows, stamps IDs and recounts types', () => {
   const r = admin('adminCustomersRebuild', {});
   assert.ok(r.ok, JSON.stringify(r));
   const old = customers().find(c => c.Email === 'old@x.test'); assert.ok(old); assert.strictEqual(old.Customer_Type, 'Customer');
+  assert.match(r.message, /enquiries, \d+ prospects/);
   assert.strictEqual(quoteRow('PEL-Q-OLD').Customer_ID, old.Customer_ID);
   assert.strictEqual(byId(cWeb).Customer_Type, 'Repeating customer');
   const ids = customers().map(c => c.Customer_ID); assert.strictEqual(new Set(ids).size, ids.length, 'IDs are unique');
@@ -276,7 +289,7 @@ t('stages and follow-up remark for quoted customers', () => {
 });
 t('name lookup: prefix matches first, archived customers left out, phone digits and ID match', () => {
   const list = Lookup.fromRows([{ Customer_ID: 'CUS-0001', Name: 'Aisyah Rahman', Phone: '012-345 6789', Customer_Type: 'Customer' }, { Customer_ID: 'CUS-0002', Name: 'Nur Aisyah', Email: 'nur@x.test' }, { Customer_ID: 'CUS-0003', Name: 'Aisyah Old', Status: 'Archived' }, { Name: 'No ID' }]);
-  assert.strictEqual(list.length, 2); assert.strictEqual(list[1].type, 'Prospect');
+  assert.strictEqual(list.length, 2); assert.strictEqual(list[1].type, 'Enquiry');
   assert.deepStrictEqual(Lookup.search(list, 'ais').map(c => c.id), ['CUS-0001', 'CUS-0002']);
   assert.deepStrictEqual(Lookup.search(list, '345').map(c => c.id), ['CUS-0001']);
   assert.deepStrictEqual(Lookup.search(list, 'cus-0002').map(c => c.id), ['CUS-0002']);

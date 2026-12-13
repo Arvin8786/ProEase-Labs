@@ -10,8 +10,9 @@
  * No match makes a new customer with the next ID (CUS-0001, CUS-0002...). The ID is written
  * on the enquiry, intake form or quotation as Customer_ID.
  *
- * Customer_Type is kept up to date from accepted quotations:
- *   Prospect            enquiry or form only, nothing accepted yet
+ * Customer_Type is kept up to date:
+ *   Enquiry             only enquired so far (website or added by hand), or was only sent a form link
+ *   Prospect            filled in and sent back an intake form, or was given a quotation; nothing accepted yet
  *   Customer            one accepted quotation
  *   Repeating customer  two or more accepted quotations
  *
@@ -19,16 +20,21 @@
  */
 
 var CUSTOMER_EXTRA_HEADERS_ = ['Customer_Type', 'Accepted_Quotes', 'Sources', 'Last_Activity'];
-var CUSTOMER_TYPES_ = ['Prospect', 'Customer', 'Repeating customer'];
+var CUSTOMER_TYPES_ = ['Enquiry', 'Prospect', 'Customer', 'Repeating customer'];
+/** Sources that make someone more than an enquiry. 'Intake form sent' (link only) does not count. */
+var PROSPECT_SOURCES_ = ['Intake form filled', 'Quotation', 'Accepted quotation'];
 
 function customerHeaders_() { return SEED.customerHeaders.concat(CUSTOMER_EXTRA_HEADERS_); }
 function customerSheet_() { return getOrCreateTab_(CONFIG.TAB_CUSTOMERS, customerHeaders_()); }
 /** Tab headers plus Customer_ID (added on the right if missing). */
 function withCustomerId_(headers) { return headers.indexOf('Customer_ID') === -1 ? headers.concat(['Customer_ID']) : headers; }
 
-function customerTypeFor_(acceptedCount) {
+function customerTypeFor_(acceptedCount, sources) {
   var n = Number(acceptedCount) || 0;
-  return n >= 2 ? 'Repeating customer' : (n === 1 ? 'Customer' : 'Prospect');
+  if (n >= 2) return 'Repeating customer';
+  if (n === 1) return 'Customer';
+  var list = String(sources || '').split('|').map(function (s) { return s.trim(); });
+  return list.some(function (s) { return PROSPECT_SOURCES_.indexOf(s) > -1; }) ? 'Prospect' : 'Enquiry';
 }
 
 function custEmail_(v) { return String(v == null ? '' : v).replace(/^'/, '').trim().toLowerCase(); }
@@ -70,7 +76,7 @@ function customerUpsert_(list, info, now) {
   if (idx === -1) {
     if (!name && !email && !phone) return { customer: null, created: false, changed: false };
     c = { Customer_ID: nextCustomerId_(list), Name: name || email || phone, Company: company, Email: email, Phone: phone, Address: address, Notes: '',
-      Status: 'Active', Created_At: now, Updated_At: now, Customer_Type: 'Prospect', Accepted_Quotes: 0, Sources: '', Last_Activity: now };
+      Status: 'Active', Created_At: now, Updated_At: now, Customer_Type: '', Accepted_Quotes: 0, Sources: '', Last_Activity: now };
     list.push(c);
     created = true;
   } else c = list[idx];
@@ -83,7 +89,8 @@ function customerUpsert_(list, info, now) {
     if (sources.indexOf(source) === -1) { sources.push(source); c.Sources = sources.join(' | '); changed = true; }
   }
   if (info.when) c.Last_Activity = info.when; else if (!created) c.Last_Activity = now;
-  if (!c.Customer_Type) { c.Customer_Type = 'Prospect'; changed = true; }
+  var type = customerTypeFor_(c.Accepted_Quotes, c.Sources);
+  if (c.Customer_Type !== type) { c.Customer_Type = type; changed = true; }
   if (!created) { c.Updated_At = now; changed = true; }
   return { customer: c, created: created, changed: changed };
 }
@@ -135,7 +142,7 @@ function syncCustomer_(info) {
     var quotes = sheetObjects_(CONFIG.TAB_QUOTES, 5000);
     var count = acceptedCountFor_(res.customer, quotes);
     res.customer.Accepted_Quotes = count;
-    res.customer.Customer_Type = customerTypeFor_(count);
+    res.customer.Customer_Type = customerTypeFor_(count, res.customer.Sources);
     saveCustomerRow_(data.sheet, res.customer);
     return res.customer.Customer_ID;
   } catch (err) {
@@ -171,11 +178,12 @@ function syncCustomerForQuote_(quoteId, source) {
 
 /** Customer details from submitted intake answers (falls back to what the owner typed when sending). */
 function intakeCustomerInfo_(rec) {
+  var filled = !!String(rec.Submitted_At || '').trim() || String(rec.Status || '') === 'Submitted';
   var a = {};
   try { a = (JSON.parse(String(rec.Answers_JSON || '{}')) || {}).answers || {}; } catch (ignore) {}
   return {
     customerId: rec.Customer_ID, name: a.q_your_name || rec.Customer_Name, company: a.q_business_name || '',
-    email: a.q_email || rec.Customer_Email, phone: a.q_phone || rec.Customer_Phone, source: 'Intake form'
+    email: a.q_email || rec.Customer_Email, phone: a.q_phone || rec.Customer_Phone, source: filled ? 'Intake form filled' : 'Intake form sent'
   };
 }
 
@@ -227,16 +235,16 @@ function rebuildCustomers_() {
         if (col) { ev.tab.sheet.getRange(ev.rec._row, col).setValue(res.customer.Customer_ID); ev.rec.Customer_ID = res.customer.Customer_ID; stamped++; }
       }
     });
-    var counts = { Prospect: 0, Customer: 0, 'Repeating customer': 0 };
+    var counts = { Enquiry: 0, Prospect: 0, Customer: 0, 'Repeating customer': 0 };
     data.list.forEach(function (c) {
-      var n = acceptedCountFor_(c, quotes.list);
-      if (String(c.Accepted_Quotes) !== String(n) || c.Customer_Type !== customerTypeFor_(n)) touched[c.Customer_ID] = c;
-      c.Accepted_Quotes = n; c.Customer_Type = customerTypeFor_(n);
+      var n = acceptedCountFor_(c, quotes.list), type = customerTypeFor_(n, c.Sources);
+      if (String(c.Accepted_Quotes) !== String(n) || c.Customer_Type !== type) touched[c.Customer_ID] = c;
+      c.Accepted_Quotes = n; c.Customer_Type = type;
       counts[c.Customer_Type]++;
     });
     Object.keys(touched).forEach(function (id) { saveCustomerRow_(data.sheet, touched[id]); });
     return { ok: true, customers: data.list.length, stamped: stamped, counts: counts,
-      message: data.list.length + ' customers (' + counts.Prospect + ' prospects, ' + counts.Customer + ' customers, ' + counts['Repeating customer'] + ' repeating). ' + stamped + ' records tagged with a customer ID.' };
+      message: data.list.length + ' customers (' + counts.Enquiry + ' enquiries, ' + counts.Prospect + ' prospects, ' + counts.Customer + ' customers, ' + counts['Repeating customer'] + ' repeating). ' + stamped + ' records tagged with a customer ID.' };
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#071a35">
   <title>Admin Console — ProEase Labs</title>
   <link rel="icon" type="image/png" href="./assets/img/favicon.png">
-  <link rel="stylesheet" href="./assets/css/admin.css?v=20261213a">
+  <link rel="stylesheet" href="./assets/css/admin.css?v=20261213b">
 </head>
 <body>
   <main class="shell">
@@ -206,7 +206,7 @@
           <div class="quote-list" id="pay-list"><div class="empty">Sign in and refresh to load payments.</div></div>
         </section>
         <section class="panel customers-panel" id="customers-panel" data-view="customers" data-owner-only aria-labelledby="customers-title">
-          <div class="panel-head"><div><span class="section-kicker">CLIENT BOOK</span><h2 id="customers-title">Customers</h2><p>Everyone you serve, each with a customer ID. Enquiries, intake forms and quotations add people here automatically: a Prospect until a quotation is accepted, then a Customer, and a Repeating customer from the second accepted quotation.</p></div><div class="section-tools"><input id="customer-search" type="search" placeholder="Search name, ID, company, phone, email"><select id="customer-type-filter" aria-label="Filter by customer type"><option value="">All types</option><option>Prospect</option><option>Customer</option><option>Repeating customer</option></select><button class="button ghost small" id="rebuild-customers" type="button" title="Add anyone from enquiries, forms and quotations who is not in the list yet">Update from records</button><button class="button primary small" id="new-customer" type="button">+ Add customer</button></div></div>
+          <div class="panel-head"><div><span class="section-kicker">CLIENT BOOK</span><h2 id="customers-title">Customers</h2><p>Everyone you serve, each with a customer ID. Enquiries, intake forms and quotations add people here automatically: an Enquiry while they have only asked, a Prospect once they fill in a fill-up form or get a quotation, a Customer after their first accepted quotation, and a Repeating customer from the second.</p></div><div class="section-tools"><input id="customer-search" type="search" placeholder="Search name, ID, company, phone, email"><select id="customer-type-filter" aria-label="Filter by customer type"><option value="">All types</option><option>Enquiry</option><option>Prospect</option><option>Customer</option><option>Repeating customer</option></select><button class="button ghost small" id="rebuild-customers" type="button" title="Add anyone from enquiries, forms and quotations who is not in the list yet">Update from records</button><button class="button primary small" id="new-customer" type="button">+ Add customer</button></div></div>
           <form id="customer-form" class="project-form" hidden>
             <input id="cust-id" type="hidden">
             <div class="project-form-head"><h3 id="customer-form-title">Add a customer</h3><button class="button ghost small" id="cancel-customer" type="button">Cancel</button></div>
@@ -261,10 +261,10 @@
     </section>
   </main>
   <!-- ?v= makes phones and browsers load the new files after each release instead of an old cached copy. -->
-  <script src="./assets/js/config.js?v=20261213a"></script>
-  <script src="./assets/js/intake-prefill.js?v=20261213a"></script>
-  <script src="./assets/js/billing.js?v=20261213a"></script>
-  <script src="./assets/js/customer-lookup.js?v=20261213a"></script>
-  <script src="./assets/js/admin.js?v=20261213a"></script>
+  <script src="./assets/js/config.js?v=20261213b"></script>
+  <script src="./assets/js/intake-prefill.js?v=20261213b"></script>
+  <script src="./assets/js/billing.js?v=20261213b"></script>
+  <script src="./assets/js/customer-lookup.js?v=20261213b"></script>
+  <script src="./assets/js/admin.js?v=20261213b"></script>
 </body>
 </html>

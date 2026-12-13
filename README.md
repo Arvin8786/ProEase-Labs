@@ -121,7 +121,7 @@ Run `node tools/test_intake.js` to test the intake logic against mocks, and `nod
 ### How it works
 
 - **Customer IDs**: every enquiry (website or added by hand), fill-up form and quotation is matched to a customer by ID, then email, then phone (last 9 digits); name alone only joins people with no contact details. A new person gets the next `CUS-0001` style ID, stamped on the record. Empty details are filled in later; existing ones are never overwritten. **Update from records** on the Customers page does the same for older rows.
-- **Customer type**: Prospect until a quotation is accepted, Customer after one, Repeating customer from the second.
+- **Customer type**: Enquiry when they have only enquired (or only been sent a fill-up form link), Prospect once they fill in the form or are given a quotation, Customer after one accepted quotation, Repeating customer from the second.
 - **Name lookup**: typing a name in the quotation, Add enquiry, Send intake form or Add customer boxes lists matching saved customers; picking one fills their details and links the record to that customer ID.
 - **Quotations** shows drafts and sent quotations (filters: Drafts, Sent, Needs a follow-up, Expired, All). Sent means emailed or shared on WhatsApp. Each line can carry a note, shown on the quotation, invoice and payment page. **Mark as accepted** records an acceptance by phone or chat: it issues the invoice number and due date and sends nothing to the customer.
 - **New project requests** lists accepted quotations at the top with the invoice, due date, linked enquiry and fill-up forms, and each fill-up form has **Build quotation**.

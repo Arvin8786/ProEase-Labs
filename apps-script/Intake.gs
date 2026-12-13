@@ -486,7 +486,7 @@ function intakeSubmit_(rec, body) {
   }
   // The customer's own answers update the shared customer list (after the lock is released).
   if (typeof syncCustomer_ === 'function') {
-    fresh.Answers_JSON = stored;
+    fresh.Answers_JSON = stored; fresh.Status = 'Submitted';
     var customerId = syncCustomer_(intakeCustomerInfo_(fresh));
     if (customerId && customerId !== fresh.Customer_ID) { try { intakeSetFields_(fresh._row, { Customer_ID: customerId }); } catch (ignore) {} }
   }
@@ -591,7 +591,7 @@ function intakeCreate_(body) {
   if (!pageUrl) throw new Error('Set intake_page_url (or payment_page_url) in Company_Profile so links can be made.');
   var enquiryRef = intakeEnquiryRef_(input.enquiryRef);
   var who = intakeWho_(body);
-  var customerId = typeof syncCustomer_ === 'function' ? syncCustomer_({ customerId: cleanText_(input.customerId, 40), name: name, email: email, phone: phone, source: 'Intake form' }) : '';
+  var customerId = typeof syncCustomer_ === 'function' ? syncCustomer_({ customerId: cleanText_(input.customerId, 40), name: name, email: email, phone: phone, source: 'Intake form sent' }) : '';
   var made = intakeInsert_({
     Expires_On: "'" + expires, Customer_Name: safeCell_(name), Customer_Email: safeCell_(email), Customer_Phone: safeCell_(phone),
     Products: products.join(' | '), Notes: safeCell_(cleanText_(input.notes, 2000)), Enquiry_Ref: enquiryRef, Customer_ID: customerId

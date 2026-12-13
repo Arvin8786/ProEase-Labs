@@ -11,7 +11,7 @@
   function fromRows(rows) {
     return (rows || []).filter(function (r) { return r && r.Customer_ID && !/^archived$/i.test(String(r.Status || '')); }).map(function (r) {
       return { id: text(r.Customer_ID), name: text(r.Name), company: text(r.Company), email: text(r.Email), phone: text(r.Phone),
-        address: text(r.Address), notes: text(r.Notes), type: text(r.Customer_Type) || 'Prospect' };
+        address: text(r.Address), notes: text(r.Notes), type: text(r.Customer_Type) || 'Enquiry' };
     });
   }
 
