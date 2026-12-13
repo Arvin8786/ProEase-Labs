@@ -65,3 +65,42 @@ Run `node tools/test_payments.js` to execute the Apps Script payment logic again
 ### Expiry
 
 Each quotation has a fixed **Valid until** date, set in the admin console (changing "Valid for (days)" updates the date and vice versa). The date is printed on the quotation PDF and enforced by the server: the link works until the end of that day (Malaysia time). After that the page shows "expired" with buttons to request a new quotation, and accepting is refused. Re-emailing does not extend it; edit the date instead (only possible before the customer accepts). A quote accepted in time stays payable after the date.
+
+## Customer intake form (`intake.html`)
+
+A private, one-time form that collects a new customer's project details. You send the link from the admin console; the customer fills it in on their phone, one section at a time; the answers land in the sheet and in **New project requests**.
+
+### New tabs
+
+| Tab | What it holds |
+| --- | --- |
+| `Intake_Questions` | The questions. Columns: `Section`, `Order`, `Question_ID`, `Label`, `Type`, `Options`, `Required`, `Applies_To`, `Show_If`, `Help_Text`, `Visible`. |
+| `Intake_Requests` | One row per link: `Intake_ID` (INT-YYYY-NNN), `Token_Hash`, `Status`, `Created_At`, `Created_By`, `Expires_On`, customer name, email and WhatsApp, `Products`, `Answers_JSON`, `Submitted_At`, `Opened_At`, `Notes`, `Timeline_JSON`. |
+
+Editing questions:
+- `Type` is one of `text`, `textarea`, `select`, `multiselect`, `radio`, `checkbox`, `number`, `date`, `email`, `phone`, `link`.
+- `Options` are separated by ` | `. `Required` is TRUE or FALSE. Set `Visible` to FALSE to hide a question without deleting it. Change `Order` to move it; a section appears where its first question sits.
+- `Applies_To` blank means everyone. Otherwise list product slugs (from `Products`, `Project_Links`, or `custom` for Custom project), separated by ` | `.
+- `Show_If` shows a question only when an earlier answer matches, for example `q_staff > 30`, `q_country = Other`, `q_country != Malaysia`, `q_pp_modules contains Payroll`, `q_website is empty`. Join rules with `and`. Hidden questions are never required and their answers are not saved.
+- `Question_ID` must start with a letter and use only letters, numbers and `_`. Don't rename an ID after forms have been submitted, or old answers lose their label.
+- Edits go live within a few seconds (the cache clears on edit, or use **Publish changes now**).
+
+The seeded product sections (ProEase+, BijakLearn, FL by Muhd Isa, Custom project) are starting points: review the wording and options. Check that their `Applies_To` slugs match your `Products` sheet.
+
+### One-time setup
+
+1. Add `apps-script/Intake.gs` to your Apps Script project and replace `Code.gs` with the updated one.
+2. Run **ProEase CMS → Set up / repair tabs**. This creates `Intake_Requests` and `Intake_Questions` and seeds the questions only if that tab is empty.
+3. Optional: add `intake_page_url` to `Company_Profile` (for example `https://<you>.github.io/ProEase-Labs/intake.html`). Without it, links use `payment_page_url` with `payment.html` swapped for `intake.html`, or the address of the admin page.
+4. **Deploy → Manage deployments → Edit → New version** so the new actions go live. Authorise email again if asked.
+
+### How it works
+
+- **Send intake form** (owner only): customer name, email and/or WhatsApp number, one or more products or Custom project, and how many days the link is valid (default 14, up to 90). Then **Copy link**, **Send by email** or **WhatsApp** (opens a chat with a short greeting and the link).
+- The link is `intake.html?i=<Intake_ID>&t=<token>`. The token is 64 random characters and only a salted hash is stored, so copy the link when it is shown. To send it again later, use **Make a replacement link**: the old link stops working at once, and the timeline records who did it and when.
+- The server checks the token on every call. Submitting saves the answers, marks the row Submitted and burns the token in one locked step. After that the link only shows "This form has been submitted and is now closed. Thank you." A second submit is refused. Expired links say so and offer your email and WhatsApp. You get an email for every submission.
+- Workers can read requests but cannot send, replace, edit or close them (enforced on the server). The public endpoint returns only what an open link needs and nothing after submission.
+- Spam and abuse: hidden honeypot field, double-tap guard, formula-safe answers, and about 10 wrong tokens for one request locks that request's link for 15 minutes.
+- **Print or download as PDF** on a request uses your browser's print dialog (choose Save as PDF).
+
+Run `node tools/test_intake.js` to test the intake logic against mocks, and `node tools/test_payments.js` for payments.

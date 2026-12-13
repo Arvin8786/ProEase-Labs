@@ -51,6 +51,7 @@ function doGet(e) {
 function doPost(e) {
   var incoming = parseBody_(e);
   if (isPayAction_(incoming.action)) return payAction_(incoming);
+  if (typeof isIntakeAction_ === 'function' && isIntakeAction_(incoming.action)) return intakeAction_(incoming);
   if (!incoming.action && incoming.billcode) return toyyibCallback_(incoming);
   if (incoming.action === 'adminLogin') return adminLogin_(incoming);
   if (incoming.action === 'workerLogin') return workerLogin_(incoming);
@@ -197,7 +198,8 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage'].indexOf(action) !== -1;
+  return ['adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage'].indexOf(action) !== -1 ||
+    (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(action) !== -1);
 }
 
 function workerLogin_(body) {
@@ -264,9 +266,13 @@ function adminAction_(body) {
       company: cms.company,
       quotations: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_QUOTES, 250) : [],
       customers: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_CUSTOMERS, 1000) : [],
-      users: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_USERS, 500).map(publicUser_) : []
+      users: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_USERS, 500).map(publicUser_) : [],
+      // Owner and team (read-only) both see intake requests. The token hash is never sent.
+      intakeRequests: typeof intakeAdminRows_ === 'function' ? intakeAdminRows_() : [],
+      intakeQuestions: typeof intakeQuestions_ === 'function' ? intakeQuestions_() : []
     };
   }
+  if (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return intakeAdminAction_(body);
   if (body.action === 'adminProjectSave') return saveProject_(body.project || {});
   if (body.action === 'adminUserSave') return saveWorker_(body.user || {});
   if (body.action === 'adminFeatureSave') return saveWebsiteFeature_(body.feature || {});
@@ -777,7 +783,7 @@ function getCms_(fresh) {
 function onEdit(e) {
   try {
     var name = e && e.range && e.range.getSheet().getName();
-    if (name === CONFIG.TAB_COMPANY || name === CONFIG.TAB_PRODUCTS || name === CONFIG.TAB_PROJECTS || name === CONFIG.TAB_FEATURES) clearCache();
+    if (name === CONFIG.TAB_COMPANY || name === CONFIG.TAB_PRODUCTS || name === CONFIG.TAB_PROJECTS || name === CONFIG.TAB_FEATURES || name === 'Intake_Questions') clearCache();
   } catch (ignore) {}
 }
 
@@ -863,6 +869,7 @@ function setupSheets() {
     enquiries.getRange(2, statusCol, 1000, 1).setDataValidation(rule);
   }
   enquiries.getRange(2, 1, 1000, 1).setNumberFormat('yyyy-mm-dd hh:mm:ss');
+  if (typeof setupIntakeTabs_ === 'function') setupIntakeTabs_();
 
   clearCache();
   try { SpreadsheetApp.getUi().alert('ProEase CMS is ready. Product names and prices are read from Products. Set an admin password, then deploy the web app.'); } catch (ignore) {}
@@ -902,6 +909,7 @@ function checkContent() {
 
 function clearCache() {
   CacheService.getScriptCache().remove(CONFIG.CACHE_KEY);
+  if (typeof clearIntakeCache_ === 'function') clearIntakeCache_();
 }
 
 function previewJson() {
