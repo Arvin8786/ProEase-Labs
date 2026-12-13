@@ -18,6 +18,8 @@
         // "SAP or Oracle" would otherwise read "enterprise platforms or enterprise platforms".
         .replace(/enterprise platforms((?:\s*(?:\/|or|and|,)\s*|\s+)enterprise platforms)+/gi, 'enterprise platforms')
         .replace(/\benterprise\s+enterprise (platforms|ERP)/gi, 'enterprise $1')
+        // The sheet may already say "an enterprise platforms"; make it read naturally.
+        .replace(/\b(an?)\s+enterprise platforms\b/gi, function (m, art) { return (art.charAt(0) === 'A' ? 'An' : 'an') + ' enterprise ERP'; })
         // A label or sentence that started with the name keeps its capital letter.
         .replace(/(^|[.!?:]\s+)enterprise (platforms|ERP)/g, function (m, pre, w) { return pre + 'Enterprise ' + w; });
     }

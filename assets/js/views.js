@@ -65,7 +65,7 @@
   }
 
   function comparison() {
-    var cols = U.list(Data.co('comparison_columns'));
+    var cols = U.list(Data.co('comparison_columns')).map(function (c) { return c.charAt(0).toUpperCase() + c.slice(1); });
     var rows = U.list(Data.co('comparison_rows')).map(function (r) { return r.split('::').map(function (x) { return x.trim(); }); });
     if (cols.length < 3 || !rows.length) return '';
     var head = '<thead><tr><th scope="col">What matters</th>' + cols.map(function (c, i) {
