@@ -244,7 +244,7 @@
       '<div class="hero-cta">' +
       (!portfolioSample && tiers.length && !soon ? '<button type="button" class="btn btn-primary btn-lg" data-scroll="pricing">View Pricing' + icon('arrow') + '</button>' : '') +
       (!portfolioSample ? '<button type="button" class="btn ' + (tiers.length && !soon ? 'btn-ghost' : 'btn-primary') + ' btn-lg" data-scroll="enquire">' + esc(soon ? 'Notify Me' : (p.Primary_CTA_Label || 'Enquire')) + '</button>' : '') +
-      (previewUrl ? '<a class="btn btn-outline btn-lg" href="' + esc(previewUrl) + '" target="_blank" rel="noopener">' + (portfolioSample ? 'View Sample Website' : 'View Prototype') + icon('external') + '</a>' : '') +
+      (previewUrl ? '<a class="btn btn-outline btn-lg" href="' + esc(previewUrl) + '" target="_blank" rel="noopener">' + (portfolioSample ? 'View Sample Website' : (/prototype/i.test(p.Status) ? 'View Prototype' : 'Open Live App')) + icon('external') + '</a>' : '') +
       (!portfolioSample && Data.whatsapp(waText) ? '<a class="btn btn-wa btn-lg" href="' + esc(Data.whatsapp(waText)) + '" target="_blank" rel="noopener">' + icon('whatsapp') + 'WhatsApp</a>' : '') +
       '</div></section>';
 
