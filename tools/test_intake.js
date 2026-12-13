@@ -12,7 +12,7 @@ function mkSheet(name) {
       getDisplayValues() { return this.getValues().map(row => row.map(display)); },
       setValues(vals) { vals.forEach((row, i) => { self.rows[r - 1 + i] = self.rows[r - 1 + i] || []; row.forEach((v, j) => self.rows[r - 1 + i][c - 1 + j] = store(v)); }); return this; },
       setValue(v) { self.rows[r - 1] = self.rows[r - 1] || []; self.rows[r - 1][c - 1] = store(v); return this; },
-      setFontWeight() { return this; }, setBackground() { return this; }, setFontColor() { return this; }, setWrap() { return this; }, setNumberFormat() { return this; } }; },
+      setFontWeight() { return this; }, setBackground() { return this; }, setDataValidation() { return this; }, setHorizontalAlignment() { return this; }, setFontColor() { return this; }, setWrap() { return this; }, setNumberFormat() { return this; } }; },
     appendRow(row) { this.rows.push(row.map(store)); }, setFrozenRows() {}, setFrozenColumns() {}, setColumnWidth() { return this; },
     getDataRange() { const self = this; return { getDisplayValues() { return self.rows.map(r => Array.from({ length: self.getLastColumn() }, (_, j) => display(r[j]))); } }; } };
   return s;
@@ -24,7 +24,8 @@ function rawCell(v) { return typeof v === 'object' && v && 'text' in v ? "'" + v
 
 const ctx = {
   console, Date, JSON, Math, Number, String, Array, Object, isFinite, isNaN, encodeURIComponent, Error, RegExp, parseInt,
-  SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = mkSheet(n)) }) },
+  SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = mkSheet(n)) }),
+    newDataValidation() { const b = { requireValueInList: () => b, requireCheckbox: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; } },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   CacheService: { getScriptCache: () => ({ get: k => (cacheStore.has(k) ? cacheStore.get(k) : null), put: (k, v) => cacheStore.set(k, String(v)), remove: k => cacheStore.delete(k), removeAll: ks => ks.forEach(k => cacheStore.delete(k)) }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => props[k] = v, setProperties: o => Object.assign(props, o) }) },
@@ -345,5 +346,267 @@ t('the enquiry form still works next to the intake form', () => {
   run('clearCache')();
   const r = post({ name: 'Walk In', email: 'w@x.test', category: 'General', message: 'Hi' });
   assert.ok(r.ok, JSON.stringify(r));
+});
+
+// --- "Send intake form" from a website enquiry
+const Prefill = require('../assets/js/intake-prefill.js');
+const choices = [{ slug: 'proease-plus', name: 'ProEase+' }, { slug: 'bijaktutor', name: 'BijakTutor' }, { slug: 'flbymuhdisa', name: 'FL by Muhd Isa' }, { slug: 'custom', name: 'Custom project' }];
+t('prefill maps the enquiry product to a Products slug, else Custom project', () => {
+  assert.strictEqual(Prefill.productSlugFor('ProEase+', choices), 'proease-plus');
+  assert.strictEqual(Prefill.productSlugFor('  proease+ ', choices), 'proease-plus');
+  assert.strictEqual(Prefill.productSlugFor('bijaktutor', choices), 'bijaktutor');
+  assert.strictEqual(Prefill.productSlugFor('FLbyMuhdIsa', choices), 'flbymuhdisa');
+  assert.strictEqual(Prefill.productSlugFor('FL by Muhd Isa', choices), 'flbymuhdisa');
+  assert.strictEqual(Prefill.productSlugFor('Proease Plus', choices), 'proease-plus');
+  assert.strictEqual(Prefill.productSlugFor('Custom Project', choices), 'custom');
+  assert.strictEqual(Prefill.productSlugFor('', choices), 'custom');
+  assert.strictEqual(Prefill.productSlugFor('ProEase Studio', choices), 'custom');
+  assert.strictEqual(Prefill.productSlugFor('ProEase', choices), 'custom', 'a near name is not a match');
+});
+t('prefill copies name, email and WhatsApp from the enquiry and keeps its reference', () => {
+  const p = Prefill.fromEnquiry({ Reference: 'pel-261207-o6rw', Name: ' Aisyah Rahman ', Email: 'Aisyah@X.test', Phone_WhatsApp: "'+60 12-345 6789", Selected_Product: 'BijakTutor' }, choices);
+  assert.deepStrictEqual([p.enquiryRef, p.customerName, p.customerEmail, p.customerPhone, p.products.join()], ['PEL-261207-O6RW', 'Aisyah Rahman', 'aisyah@x.test', '+60 12-345 6789', 'bijaktutor']);
+  assert.ok(p.productMatched);
+  const q = Prefill.fromEnquiry({ Reference: 'PEL-1', Name: 'B', Selected_Product: 'Something New' }, choices);
+  assert.deepStrictEqual([q.products.join(), q.productMatched, q.customerEmail, q.customerPhone], ['custom', false, '', '']);
+  assert.ok(Prefill.fromEnquiry({ Selected_Product: 'Custom Project' }, choices).productMatched);
+});
+t('intakesFor finds the intake rows linked to an enquiry, newest first', () => {
+  const rows = [{ Intake_ID: 'INT-2026-009', Enquiry_Ref: 'PEL-A' }, { Intake_ID: 'INT-2026-010', Enquiry_Ref: 'pel-a' }, { Intake_ID: 'INT-2026-011', Enquiry_Ref: 'PEL-B' }, { Intake_ID: 'INT-2026-012' }];
+  assert.deepStrictEqual(Prefill.intakesFor('PEL-A', rows).map(r => r.Intake_ID), ['INT-2026-010', 'INT-2026-009']);
+  assert.deepStrictEqual(Prefill.intakesFor('', rows), []);
+});
+const enquiryRef = post({ name: 'Web Lead', email: 'lead@x.test', phone: '0123456789', category: 'General', product: 'BijakTutor', message: 'Need tutoring app' }).reference;
+t('an intake sent from an enquiry stores the enquiry reference and shows it to the console', () => {
+  assert.match(enquiryRef, /^PEL-\d{6}-[A-Z0-9]+$/);
+  const r = create({ customerName: 'Web Lead', customerEmail: 'lead@x.test', products: ['bijaktutor'], enquiryRef: enquiryRef.toLowerCase() });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(r.intake.Enquiry_Ref, enquiryRef);
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
+  assert.ok(JSON.parse(rowOf(r.intake.Intake_ID).Timeline_JSON)[0].what.includes('from enquiry ' + enquiryRef));
+  const d = admin('adminData');
+  assert.ok(d.requests.some(q => q.Reference === enquiryRef));
+  assert.deepStrictEqual(Prefill.intakesFor(enquiryRef, d.intakeRequests).map(x => x.Intake_ID), [r.intake.Intake_ID]);
+  // A replacement link keeps the link to the enquiry.
+  const rep = admin('adminIntakeReplace', { intakeId: r.intake.Intake_ID, intake: { expiryDays: 5 } });
+  assert.ok(rep.ok, JSON.stringify(rep));
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
+});
+t('an intake without an enquiry still works and leaves the reference empty', () => {
+  const r = create({ customerName: 'No Enquiry' });
+  assert.ok(r.ok);
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, '');
+});
+t('an unknown or malformed enquiry reference is refused and nothing is saved', () => {
+  const before = sheets['Intake_Requests'].rows.length;
+  assert.match(create({ enquiryRef: 'PEL-000000-ZZZZ' }).message, /could not be found/);
+  assert.match(create({ enquiryRef: '=HYPERLINK("x")' }).message, /not valid/);
+  assert.strictEqual(sheets['Intake_Requests'].rows.length, before);
+});
+t('team accounts cannot send an intake form from an enquiry', () => {
+  assert.strictEqual(admin('adminIntakeCreate', { intake: { customerName: 'X', customerEmail: 'x@x.test', products: ['custom'], enquiryRef } }, worker).error, 'FORBIDDEN');
+});
+t('an older Intake_Requests tab without the new columns gets them added on the next send', () => {
+  const s = sheets['Intake_Requests'];
+  const col = s.rows[0].indexOf('Enquiry_Ref');
+  assert.deepStrictEqual(s.rows[0].slice(col), ['Enquiry_Ref', 'Previous_ID', 'Prefill_JSON']);
+  s.rows.forEach(row => { row.length = col; });
+  const r = create({ customerName: 'Legacy Tab', enquiryRef });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepStrictEqual(s.rows[0].slice(col), ['Enquiry_Ref', 'Previous_ID', 'Prefill_JSON']);
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, enquiryRef);
+});
+
+// --- adding an enquiry by hand (phone, WhatsApp, walk-in)
+const manual = (e, token) => admin('adminEnquiryAdd', { enquiry: Object.assign({ name: 'Phone Caller', phone: '012-345 6789', channel: 'Phone call', category: 'General', product: 'ProEase+', message: 'Called about POS' }, e || {}) }, token);
+const enqRow = ref => { const s = sheets['Enquiries_&_Requests']; const h = s.rows[0]; const r = s.rows.find(x => display(x[h.indexOf('Reference')]) === ref); return r && Object.fromEntries(h.map((k, i) => [k, rawCell(r[i])])); };
+t('the owner can add an enquiry by hand; it gets a PEL reference and a Manual source', () => {
+  const r = manual();
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.match(r.reference, /^PEL-\d{6}-[A-Z0-9]+$/);
+  const row = enqRow(r.reference);
+  assert.strictEqual(row.Source_Page, 'Manual: Phone call');
+  assert.strictEqual(row.Status, 'New');
+  assert.strictEqual(row.Selected_Product, 'ProEase+');
+  assert.strictEqual(row.Phone_WhatsApp, '012-345 6789');
+  assert.match(row.User_Agent, /admin console by Owner/);
+  const d = admin('adminData');
+  assert.ok(d.requests.some(q => q.Reference === r.reference));
+  assert.ok(d.enquiryChannels.includes('WhatsApp') && d.inquiryCategories.includes('General'));
+});
+t('a hand-added enquiry guards every field against formulas', () => {
+  const r = manual({ name: '=HYPERLINK("http://x","a")', company: '+SUM(1)', email: '', phone: '+60123456789', plan: '@x', message: '-2+3', notes: '=1+1' });
+  assert.ok(r.ok, JSON.stringify(r));
+  const row = enqRow(r.reference);
+  assert.strictEqual(row.Name, "'=HYPERLINK(\"http://x\",\"a\")");
+  assert.strictEqual(row.Company, "'+SUM(1)");
+  assert.strictEqual(row.Phone_WhatsApp, "'+60123456789");
+  assert.strictEqual(row.Selected_Plan, "'@x");
+  assert.strictEqual(row.Message_Requirements, "'-2+3");
+  assert.strictEqual(row.Follow_Up_Notes, "'=1+1");
+});
+t('a hand-added enquiry is checked like the website form', () => {
+  const before = sheets['Enquiries_&_Requests'].rows.length;
+  assert.match(manual({ email: '', phone: '' }).message, /email address or a WhatsApp/);
+  assert.match(manual({ channel: 'Carrier pigeon' }).message, /how the enquiry came in/);
+  assert.match(manual({ category: 'Not a category' }).message, /enquiry type/);
+  assert.match(manual({ name: 'A' }).message, /customer name/);
+  assert.match(manual({ email: 'not-an-email' }).message, /valid email/);
+  assert.strictEqual(sheets['Enquiries_&_Requests'].rows.length, before);
+});
+t('team accounts and signed-out callers cannot add enquiries', () => {
+  const before = sheets['Enquiries_&_Requests'].rows.length;
+  assert.strictEqual(manual({}, worker).error, 'FORBIDDEN');
+  assert.strictEqual(post({ action: 'adminEnquiryAdd', enquiry: { name: 'X Y', phone: '0123456789', channel: 'Phone call', category: 'General' } }).error, 'UNAUTHORIZED');
+  assert.strictEqual(sheets['Enquiries_&_Requests'].rows.length, before);
+});
+t('a hand-added enquiry can be sent an intake form like a website one', () => {
+  const ref = manual({ name: 'Walk In Wong', email: 'wong@x.test', channel: 'Walk-in', product: 'FL by Muhd Isa' }).reference;
+  const d = admin('adminData');
+  const e = d.requests.find(q => q.Reference === ref);
+  const p = Prefill.fromEnquiry(e, choices);
+  assert.deepStrictEqual([p.customerName, p.customerEmail, p.products.join()], ['Walk In Wong', 'wong@x.test', 'flbymuhdisa']);
+  const r = create({ customerName: p.customerName, customerEmail: p.customerEmail, customerPhone: p.customerPhone, products: p.products, enquiryRef: p.enquiryRef });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(rowOf(r.intake.Intake_ID).Enquiry_Ref, ref);
+});
+
+// --- Reply on WhatsApp
+t('the WhatsApp reply link goes to the customer number with the thank-you text filled in', () => {
+  const e = { Reference: 'PEL-261213-AB12', Name: 'Siti Aminah', Phone_WhatsApp: "'012-777 8888" };
+  const url = Prefill.whatsappReplyUrl(e, '', 'ProEase Labs');
+  assert.ok(url.startsWith('https://wa.me/60127778888?text='), url);
+  assert.strictEqual(decodeURIComponent(url.split('text=')[1]), 'Hi Siti, thank you for contacting ProEase Labs (ref PEL-261213-AB12). How can I help you?');
+  assert.strictEqual(Prefill.whatsappReplyText(e, 'Salam {name}! Re {reference} from {brand}.', 'PEL'), 'Salam Siti Aminah! Re PEL-261213-AB12 from PEL.');
+  assert.strictEqual(Prefill.whatsappReplyText({ Name: '' }, '', ''), 'Hi there, thank you for contacting ProEase Labs. How can I help you?');
+  assert.strictEqual(Prefill.whatsappReplyUrl({ Name: 'X', Email: 'x@x.test', Phone_WhatsApp: '' }, '', ''), null);
+  assert.strictEqual(Prefill.whatsappReplyUrl({ Name: 'X', Phone_WhatsApp: '123' }, '', ''), null);
+  assert.strictEqual(Prefill.whatsappNumber('+65 9123 4567'), '6591234567');
+  assert.ok(decodeURIComponent(Prefill.whatsappReplyUrl({ Name: 'A&B ?#', Phone_WhatsApp: '0123456789' }, '', '').split('text=')[1]).startsWith('Hi A&B, thank you'));
+});
+t('the server default and the page fallback use the same WhatsApp text', () => {
+  assert.strictEqual(run('WHATSAPP_REPLY_DEFAULT_'), Prefill.WHATSAPP_REPLY_DEFAULT);
+});
+t('setup adds whatsapp_reply_message to Company_Profile once, without overwriting an edit', () => {
+  const rowsOf = () => sheets['Company_Profile'].rows.filter(r => r[0] === 'whatsapp_reply_message');
+  run('setupSheets')();
+  assert.strictEqual(rowsOf().length, 1);
+  rowsOf()[0][1] = 'Edited {first_name}';
+  run('setupSheets')();
+  assert.strictEqual(rowsOf().length, 1);
+  assert.strictEqual(rowsOf()[0][1], 'Edited {first_name}');
+  run('clearCache')();
+  assert.strictEqual(admin('adminData').company.whatsapp_reply_message, 'Edited {first_name}');
+});
+
+// --- delete a form so a fresh link can be sent
+t('the owner can delete a submitted form: hidden as Deleted, answers kept, link dead', () => {
+  const r = create({ customerName: 'Del Ong', enquiryRef }); const id = r.intake.Intake_ID, tk = tokenOf(r.link);
+  assert.strictEqual(submit(id, tk, base).state, 'submitted');
+  const d = admin('adminIntakeDelete', { intakeId: id });
+  assert.ok(d.ok, JSON.stringify(d));
+  assert.strictEqual(d.intake.Link_Status, 'Deleted');
+  const row = rowOf(id);
+  assert.strictEqual(row.Status, 'Deleted');
+  assert.ok(JSON.parse(row.Answers_JSON).answers.q_business_name, 'answers kept');
+  assert.ok(JSON.parse(row.Timeline_JSON).some(e => /Deleted in the admin console/.test(e.what)));
+  clearFailures();
+  assert.strictEqual(view(id, tk).state, 'closed');
+  assert.strictEqual(submit(id, tk, base).error, 'CLOSED');
+  assert.match(admin('adminIntakeReplace', { intakeId: id }).message, /was deleted/);
+  assert.match(admin('adminIntakeUpdate', { intakeId: id, intake: { close: true } }).message, /was deleted/);
+  assert.match(admin('adminIntakeDelete', { intakeId: id }).message, /was deleted/);
+});
+t('deleting an unsent-yet-open form stops its link too', () => {
+  const r = create({ customerName: 'Open Del' }); const id = r.intake.Intake_ID, tk = tokenOf(r.link);
+  assert.strictEqual(view(id, tk).state, 'open');
+  assert.ok(admin('adminIntakeDelete', { intakeId: id }).ok);
+  assert.strictEqual(view(id, tk).state, 'closed');
+  assert.ok(/^used:/.test(rowOf(id).Token_Hash));
+});
+t('team accounts and signed-out callers cannot delete a form', () => {
+  const r = create({ customerName: 'Keep Me' }); const id = r.intake.Intake_ID;
+  assert.strictEqual(admin('adminIntakeDelete', { intakeId: id }, worker).error, 'FORBIDDEN');
+  assert.strictEqual(post({ action: 'adminIntakeDelete', intakeId: id }).error, 'UNAUTHORIZED');
+  assert.strictEqual(rowOf(id).Status, 'Link sent');
+});
+t('after a delete, a fresh form can be sent for the same request and it works', () => {
+  const first = create({ customerName: 'Resend Raj', enquiryRef }); const id1 = first.intake.Intake_ID, tk1 = tokenOf(first.link);
+  assert.strictEqual(submit(id1, tk1, base).state, 'submitted');
+  assert.ok(admin('adminIntakeDelete', { intakeId: id1 }).ok);
+  const live = Prefill.intakesFor(enquiryRef, admin('adminData').intakeRequests).filter(x => x.Link_Status !== 'Deleted' && x.Customer_Name === 'Resend Raj');
+  assert.strictEqual(live.length, 0, 'the request card shows no live form for this customer');
+  const second = create({ customerName: 'Resend Raj', enquiryRef }); const id2 = second.intake.Intake_ID, tk2 = tokenOf(second.link);
+  assert.notStrictEqual(id2, id1);
+  assert.strictEqual(rowOf(id2).Enquiry_Ref, enquiryRef);
+  assert.strictEqual(view(id2, tk2).state, 'open');
+  assert.strictEqual(submit(id2, tk2, Object.assign({}, base, { q_business_name: 'Raj Again' })).state, 'submitted');
+  assert.strictEqual(view(id1, tk1).state, 'closed');
+});
+
+// --- send a submitted form back with its answers filled in
+t('Send updated form: new link opens with the earlier answers, old link stays closed, old row kept as Superseded', () => {
+  clearFailures();
+  const first = create({ customerName: 'Upd Ali', enquiryRef }); const id1 = first.intake.Intake_ID, tk1 = tokenOf(first.link);
+  const answers1 = Object.assign({}, base, { q_business_name: 'Ali Mart', q_build: 'POS for 3 outlets', q_pp_modules: ['Inventory', 'Payroll'] });
+  assert.strictEqual(submit(id1, tk1, answers1).state, 'submitted');
+  const res = admin('adminIntakeResend', { intakeId: id1, intake: { expiryDays: 7 } });
+  assert.ok(res.ok, JSON.stringify(res));
+  const id2 = res.intake.Intake_ID, tk2 = tokenOf(res.link);
+  assert.notStrictEqual(id2, id1);
+  // old row: kept, Superseded, answers intact, link closed, timeline says who replaced it
+  const old = rowOf(id1);
+  assert.strictEqual(old.Status, 'Superseded');
+  assert.strictEqual(JSON.parse(old.Answers_JSON).answers.q_business_name, 'Ali Mart');
+  assert.ok(JSON.parse(old.Timeline_JSON).some(e => e.what === 'Replaced by ' + id2 + ' (updated form sent)' && e.who === 'Owner'));
+  assert.strictEqual(view(id1, tk1).state, 'closed');
+  assert.ok(!('prefill' in view(id1, tk1)));
+  // new row: linked to the old one and the same enquiry
+  const nu = rowOf(id2);
+  assert.deepStrictEqual([nu.Previous_ID, nu.Enquiry_Ref, nu.Status, nu.Customer_Name, nu.Products], [id1, enquiryRef, 'Link sent', 'Upd Ali', 'proease-plus']);
+  assert.ok(JSON.parse(nu.Timeline_JSON)[0].what.includes('answers from ' + id1));
+  // the new valid token gets the earlier answers, except the consent tick
+  const v = view(id2, tk2);
+  assert.strictEqual(v.state, 'open');
+  assert.strictEqual(v.intake.updating, true);
+  assert.strictEqual(v.prefill.q_business_name, 'Ali Mart');
+  assert.deepStrictEqual(v.prefill.q_pp_modules, ['Inventory', 'Payroll']);
+  assert.ok(!('q_pdpa' in v.prefill), 'consent is asked again');
+  // a wrong token gets nothing
+  const bad = view(id2, 'f'.repeat(64));
+  assert.strictEqual(bad.error, 'INVALID_LINK');
+  assert.ok(!JSON.stringify(bad).includes('Ali Mart'));
+  // admin data hides the copy and shows both rows with their statuses
+  const d = admin('adminData');
+  assert.ok(!JSON.stringify(d.intakeRequests).includes('Prefill_JSON'));
+  assert.strictEqual(d.intakeRequests.find(x => x.Intake_ID === id1).Link_Status, 'Superseded');
+  assert.strictEqual(d.intakeRequests.find(x => x.Intake_ID === id2).Previous_ID, id1);
+  // resubmitting burns the new token and clears the copy
+  clearFailures();
+  assert.strictEqual(submit(id2, tk2, Object.assign({}, answers1, { q_build: 'POS for 4 outlets' })).state, 'submitted');
+  const done = rowOf(id2);
+  assert.strictEqual(done.Status, 'Submitted');
+  assert.ok(/^used:/.test(done.Token_Hash));
+  assert.strictEqual(done.Prefill_JSON, '');
+  assert.strictEqual(JSON.parse(done.Answers_JSON).answers.q_build, 'POS for 4 outlets');
+  clearFailures();
+  const after = view(id2, tk2);
+  assert.strictEqual(after.state, 'closed');
+  assert.ok(!JSON.stringify(after).includes('Ali Mart'));
+  assert.strictEqual(submit(id2, tk2, answers1).error, 'CLOSED');
+  // the superseded row can't be changed or sent again
+  assert.match(admin('adminIntakeResend', { intakeId: id1 }).message, /replaced by an updated one/);
+  assert.match(admin('adminIntakeDelete', { intakeId: id1 }).message, /replaced by an updated one/);
+});
+t('Send updated form works only on submitted forms, owner only', () => {
+  const r = create({ customerName: 'Not Yet' }); const id = r.intake.Intake_ID;
+  assert.match(admin('adminIntakeResend', { intakeId: id }).message, /Only a submitted form/);
+  clearFailures();
+  const s2 = create({ customerName: 'Sub Mitted' }); assert.strictEqual(submit(s2.intake.Intake_ID, tokenOf(s2.link), base).state, 'submitted');
+  assert.strictEqual(admin('adminIntakeResend', { intakeId: s2.intake.Intake_ID }, worker).error, 'FORBIDDEN');
+  assert.strictEqual(post({ action: 'adminIntakeResend', intakeId: s2.intake.Intake_ID }).error, 'UNAUTHORIZED');
+  assert.strictEqual(rowOf(s2.intake.Intake_ID).Status, 'Submitted');
+  admin('adminIntakeDelete', { intakeId: s2.intake.Intake_ID });
+  assert.match(admin('adminIntakeResend', { intakeId: s2.intake.Intake_ID }).message, /was deleted/);
 });
 console.log(pass + ' passed');

@@ -356,6 +356,7 @@
       var d = new Date(info.expiresOn + 'T12:00:00+08:00');
       $('intro-expiry').textContent = 'This link works once and is valid until ' + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kuala_Lumpur' }) + '.';
     }
+    if (info.updating) $('intro-text').textContent = 'We have filled in the answers you sent before. Change anything that needs updating, then send it again.';
     if (saved && saved.index) { $('intro-text').textContent = 'Welcome back. Your answers so far are saved on this device.'; $('start-btn').textContent = 'Continue'; }
     $('start-btn').onclick = function () { state.index = (saved && saved.index) || 0; renderSection(); };
     $('foot').textContent = 'Reference ' + (info.id || intakeId) + '. Please do not share this link.';

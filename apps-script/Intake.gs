@@ -32,10 +32,12 @@ var INTAKE_ = {
   TYPES: ['text', 'textarea', 'select', 'multiselect', 'radio', 'checkbox', 'number', 'date', 'email', 'phone', 'link'],
   STATUS_SENT: 'Link sent',
   STATUS_SUBMITTED: 'Submitted',
-  STATUS_CLOSED: 'Closed'
+  STATUS_CLOSED: 'Closed',
+  STATUS_DELETED: 'Deleted',   // kept in the sheet, hidden in the console; the link no longer works
+  STATUS_SUPERSEDED: 'Superseded' // a newer form with these answers filled in was sent; kept, hidden in the console
 };
 
-var INTAKE_REQUEST_HEADERS_ = ['Intake_ID', 'Token_Hash', 'Status', 'Created_At', 'Created_By', 'Expires_On', 'Customer_Name', 'Customer_Email', 'Customer_Phone', 'Products', 'Answers_JSON', 'Submitted_At', 'Opened_At', 'Notes', 'Timeline_JSON'];
+var INTAKE_REQUEST_HEADERS_ = ['Intake_ID', 'Token_Hash', 'Status', 'Created_At', 'Created_By', 'Expires_On', 'Customer_Name', 'Customer_Email', 'Customer_Phone', 'Products', 'Answers_JSON', 'Submitted_At', 'Opened_At', 'Notes', 'Timeline_JSON', 'Enquiry_Ref', 'Previous_ID', 'Prefill_JSON'];
 var INTAKE_QUESTION_HEADERS_ = ['Section', 'Order', 'Question_ID', 'Label', 'Type', 'Options', 'Required', 'Applies_To', 'Show_If', 'Help_Text', 'Visible'];
 
 /* Seed rows. Applies_To blank = everyone. The product sections are examples to review and edit in the sheet. */
@@ -98,7 +100,7 @@ function setupIntakeTabs_() {
     questions.getRange(2, INTAKE_QUESTION_HEADERS_.indexOf('Type') + 1, rows, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(INTAKE_.TYPES, true).setAllowInvalid(true).build());
     questions.getRange(2, INTAKE_QUESTION_HEADERS_.indexOf('Required') + 1, rows, 1).setDataValidation(tf);
     questions.getRange(2, INTAKE_QUESTION_HEADERS_.indexOf('Visible') + 1, rows, 1).setDataValidation(tf);
-    requests.getRange(2, INTAKE_REQUEST_HEADERS_.indexOf('Status') + 1, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList([INTAKE_.STATUS_SENT, INTAKE_.STATUS_SUBMITTED, INTAKE_.STATUS_CLOSED], true).setAllowInvalid(true).build());
+    requests.getRange(2, INTAKE_REQUEST_HEADERS_.indexOf('Status') + 1, 1000, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList([INTAKE_.STATUS_SENT, INTAKE_.STATUS_SUBMITTED, INTAKE_.STATUS_CLOSED, INTAKE_.STATUS_DELETED, INTAKE_.STATUS_SUPERSEDED], true).setAllowInvalid(true).build());
     questions.setFrozenRows(1);
     requests.setFrozenRows(1);
   } catch (ignore) {}
@@ -303,7 +305,7 @@ function intakeSetFields_(rowNumber, fields) {
     if (!col) return;
     var v = fields[key];
     if (key === 'Expires_On') v = "'" + v;
-    else if (!(v instanceof Date) && typeof v === 'string' && key !== 'Answers_JSON' && key !== 'Timeline_JSON') v = safeCell_(v);
+    else if (!(v instanceof Date) && typeof v === 'string' && key !== 'Answers_JSON' && key !== 'Timeline_JSON' && key !== 'Prefill_JSON') v = safeCell_(v);
     sheet.getRange(rowNumber, col).setValue(v);
   });
 }
@@ -320,10 +322,10 @@ function intakeEvent_(rec, what, who) {
 
 function intakeExpires_(rec) { return normYmd_(rec.Expires_On instanceof Date ? ymdKL_(rec.Expires_On) : rec.Expires_On); }
 
-/** open | submitted | closed | expired */
+/** open | submitted | closed | expired. A deleted form counts as closed for the customer. */
 function intakeState_(rec) {
   var status = String(rec.Status || '');
-  if (status === INTAKE_.STATUS_CLOSED) return 'closed';
+  if (status === INTAKE_.STATUS_CLOSED || status === INTAKE_.STATUS_DELETED || status === INTAKE_.STATUS_SUPERSEDED) return 'closed';
   if (status === INTAKE_.STATUS_SUBMITTED || /^used:/.test(String(rec.Token_Hash || ''))) return 'submitted';
   var until = intakeExpires_(rec);
   if (until && ymdKL_(new Date()) > until) return 'expired';
@@ -331,6 +333,8 @@ function intakeState_(rec) {
 }
 
 function intakeLinkStatus_(rec) {
+  var status = String(rec.Status || '');
+  if (status === INTAKE_.STATUS_DELETED || status === INTAKE_.STATUS_SUPERSEDED) return status;
   return { open: INTAKE_.STATUS_SENT, submitted: INTAKE_.STATUS_SUBMITTED, closed: INTAKE_.STATUS_CLOSED, expired: 'Expired' }[intakeState_(rec)];
 }
 
@@ -423,11 +427,25 @@ function intakeView_(rec) {
   return {
     ok: true,
     state: 'open',
-    intake: { id: rec.Intake_ID, firstName: first, expiresOn: intakeExpires_(rec), products: slugs.map(function (s) { return known[s] || s; }) },
-    prefill: { q_your_name: String(rec.Customer_Name || ''), q_email: String(rec.Customer_Email || ''), q_phone: String(rec.Customer_Phone || '').replace(/^'/, '') },
+    intake: { id: rec.Intake_ID, firstName: first, expiresOn: intakeExpires_(rec), products: slugs.map(function (s) { return known[s] || s; }), updating: !!intakeEarlierAnswers_(rec) },
+    prefill: intakePrefillFor_(rec),
     sections: intakeSectionsFor_(slugs),
     brand: intakeBrand_()
   };
+}
+
+/** Answers copied from an earlier submission (only on a form sent with "Send updated form"), or null. */
+function intakeEarlierAnswers_(rec) {
+  if (!rec || !rec.Prefill_JSON) return null;
+  try { var a = JSON.parse(String(rec.Prefill_JSON)); return a && typeof a === 'object' && !Array.isArray(a) ? a : null; } catch (e) { return null; }
+}
+
+/** What the form opens with: contact details from the row, then earlier answers on an updated form. */
+function intakePrefillFor_(rec) {
+  var out = { q_your_name: String(rec.Customer_Name || ''), q_email: String(rec.Customer_Email || ''), q_phone: String(rec.Customer_Phone || '').replace(/^'/, '') };
+  var earlier = intakeEarlierAnswers_(rec) || {};
+  Object.keys(earlier).forEach(function (k) { out[k] = earlier[k]; });
+  return out;
 }
 
 function intakeSubmit_(rec, body) {
@@ -457,6 +475,7 @@ function intakeSubmit_(rec, body) {
       Status: INTAKE_.STATUS_SUBMITTED,
       Submitted_At: new Date(),
       Token_Hash: 'used:' + hash,
+      Prefill_JSON: '',   // the earlier answers are no longer needed once the new ones are in
       Timeline_JSON: intakeEvent_(fresh, 'Customer submitted the form', 'Customer')
     });
     cache.put(dupKey, '1', INTAKE_.DUPLICATE_SECONDS);
@@ -495,7 +514,7 @@ function intakeNotifyOwner_(rec, result) {
 
 /* ----------------------------- admin actions ---------------------------- */
 
-var INTAKE_ADMIN_ACTIONS_ = ['adminIntakeCreate', 'adminIntakeReplace', 'adminIntakeEmail', 'adminIntakeLog', 'adminIntakeUpdate'];
+var INTAKE_ADMIN_ACTIONS_ = ['adminIntakeCreate', 'adminIntakeReplace', 'adminIntakeEmail', 'adminIntakeLog', 'adminIntakeUpdate', 'adminIntakeDelete', 'adminIntakeResend'];
 
 function intakeWho_(body) { return body.sessionRole === 'owner' ? 'Owner' : String(body.sessionEmail || 'Team'); }
 
@@ -504,7 +523,7 @@ function intakeAdminRows_() {
   var known = intakeKnownProducts_();
   return sheetObjects_(INTAKE_.TAB_REQUESTS, 1000).map(function (r) {
     var out = {};
-    Object.keys(r).forEach(function (k) { if (k !== 'Token_Hash') out[k] = r[k]; });
+    Object.keys(r).forEach(function (k) { if (k !== 'Token_Hash' && k !== 'Prefill_JSON') out[k] = r[k]; });
     out.Expires_On = intakeExpires_(r);
     out.Link_Status = intakeLinkStatus_(r);
     out.Product_Names = intakeList_(r.Products).map(function (s) { return known[slugify_(s)] || s; }).join(' | ');
@@ -523,6 +542,8 @@ function intakeAdminAction_(body) {
   var id = intakeText_(body.intakeId, 40).toUpperCase();
   var rec = intakeFind_(id);
   if (!rec) throw new Error('This request could not be found. Sync and try again.');
+  if (rec.Status === INTAKE_.STATUS_DELETED) throw new Error('This form was deleted. Send a new one from the request instead.');
+  if (rec.Status === INTAKE_.STATUS_SUPERSEDED) throw new Error('This form was replaced by an updated one. Open the newer form instead.');
   if (a === 'adminIntakeReplace') return intakeReplace_(rec, body);
   if (a === 'adminIntakeEmail') return intakeEmailLink_(rec, body);
   if (a === 'adminIntakeLog') {
@@ -531,6 +552,8 @@ function intakeAdminAction_(body) {
     return { ok: true, intake: intakeAdminRow_(id) };
   }
   if (a === 'adminIntakeUpdate') return intakeUpdate_(rec, body);
+  if (a === 'adminIntakeDelete') return intakeDelete_(rec, body);
+  if (a === 'adminIntakeResend') return intakeResend_(rec, body);
   throw new Error('Unknown admin action.');
 }
 
@@ -560,7 +583,20 @@ function intakeCreate_(body) {
   if (!expires || expires < ymdKL_(new Date())) throw new Error('The expiry date cannot be in the past.');
   var pageUrl = intakePageUrl_(input.pageUrl);
   if (!pageUrl) throw new Error('Set intake_page_url (or payment_page_url) in Company_Profile so links can be made.');
+  var enquiryRef = intakeEnquiryRef_(input.enquiryRef);
   var who = intakeWho_(body);
+  var made = intakeInsert_({
+    Expires_On: "'" + expires, Customer_Name: safeCell_(name), Customer_Email: safeCell_(email), Customer_Phone: safeCell_(phone),
+    Products: products.join(' | '), Notes: safeCell_(cleanText_(input.notes, 2000)), Enquiry_Ref: enquiryRef
+  }, who, (enquiryRef ? 'Link created from enquiry ' + enquiryRef : 'Link created') + ', valid until ' + expires);
+  var link = pageUrl + '?i=' + encodeURIComponent(made.id) + '&t=' + made.token;
+  var emailed = false;
+  if (input.sendEmail && email) emailed = intakeSendEmail_(intakeFind_(made.id), link, who);
+  return { ok: true, intake: intakeAdminRow_(made.id), link: link, emailed: emailed };
+}
+
+/** Appends a new "Link sent" row with a fresh one-time token. fields fills the rest. Returns { id, token }. */
+function intakeInsert_(fields, who, firstEvent) {
   var token = intakeNewToken_();
   var sheet = intakeSheet_();
   var lock = LockService.getScriptLock();
@@ -568,21 +604,54 @@ function intakeCreate_(body) {
   var id;
   try {
     id = intakeNextId_(sheet);
-    var record = {
-      Intake_ID: id, Token_Hash: intakeHash_(id, token), Status: INTAKE_.STATUS_SENT, Created_At: new Date(), Created_By: who,
-      Expires_On: "'" + expires, Customer_Name: safeCell_(name), Customer_Email: safeCell_(email), Customer_Phone: safeCell_(phone),
-      Products: products.join(' | '), Answers_JSON: '', Submitted_At: '', Opened_At: '', Notes: safeCell_(cleanText_(input.notes, 2000)),
-      Timeline_JSON: JSON.stringify([{ at: new Date().toISOString(), who: who, what: 'Link created, valid until ' + expires }])
-    };
+    var record = { Intake_ID: id, Token_Hash: intakeHash_(id, token), Status: INTAKE_.STATUS_SENT, Created_At: new Date(), Created_By: who,
+      Answers_JSON: '', Submitted_At: '', Opened_At: '', Timeline_JSON: JSON.stringify([{ at: new Date().toISOString(), who: who, what: firstEvent }]) };
+    Object.keys(fields).forEach(function (k) { record[k] = fields[k]; });
     var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
     sheet.appendRow(headers.map(function (h) { return record.hasOwnProperty(h) ? record[h] : ''; }));
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }
-  var link = pageUrl + '?i=' + encodeURIComponent(id) + '&t=' + token;
-  var emailed = false;
-  if (input.sendEmail && email) emailed = intakeSendEmail_(intakeFind_(id), link, who);
-  return { ok: true, intake: intakeAdminRow_(id), link: link, emailed: emailed };
+  return { id: id, token: token };
+}
+
+/**
+ * Owner sends a submitted form back for changes. A new one-time link opens with the earlier answers filled in
+ * (consent ticks are left for the customer to give again). The old row becomes Superseded: kept, link closed.
+ */
+function intakeResend_(rec, body) {
+  if (String(rec.Status || '') !== INTAKE_.STATUS_SUBMITTED) throw new Error('Only a submitted form can be sent back with its answers filled in. For an unanswered form, make a replacement link.');
+  var input = body.intake || {};
+  var pageUrl = intakePageUrl_(input.pageUrl);
+  if (!pageUrl) throw new Error('Set intake_page_url (or payment_page_url) in Company_Profile so links can be made.');
+  var saved = {};
+  try { saved = (JSON.parse(String(rec.Answers_JSON || '{}')) || {}).answers || {}; } catch (e) { saved = {}; }
+  var checkboxes = {};
+  intakeQuestions_().forEach(function (q) { if (q.type === 'checkbox') checkboxes[q.id] = true; });
+  var earlier = {};
+  Object.keys(saved).forEach(function (k) { if (!checkboxes[k]) earlier[k] = saved[k]; });
+  var expires = intakeExpiryFromDays_(input.expiryDays);
+  var who = intakeWho_(body);
+  var made = intakeInsert_({
+    Expires_On: "'" + expires, Customer_Name: safeCell_(String(rec.Customer_Name || '').replace(/^'/, '')), Customer_Email: safeCell_(String(rec.Customer_Email || '').replace(/^'/, '')),
+    Customer_Phone: safeCell_(String(rec.Customer_Phone || '').replace(/^'/, '')), Products: String(rec.Products || ''), Notes: safeCell_(String(rec.Notes || '').replace(/^'/, '')),
+    Enquiry_Ref: String(rec.Enquiry_Ref || ''), Previous_ID: rec.Intake_ID, Prefill_JSON: JSON.stringify(earlier)
+  }, who, 'Updated form sent with the answers from ' + rec.Intake_ID + ' filled in, valid until ' + expires);
+  intakeSetFields_(rec._row, { Status: INTAKE_.STATUS_SUPERSEDED, Timeline_JSON: intakeEvent_(rec, 'Replaced by ' + made.id + ' (updated form sent)', who) });
+  var link = pageUrl + '?i=' + encodeURIComponent(made.id) + '&t=' + made.token;
+  var email = String(rec.Customer_Email || '').replace(/^'/, '');
+  var emailed = input.sendEmail && email ? intakeSendEmail_(intakeFind_(made.id), link, who) : false;
+  return { ok: true, intake: intakeAdminRow_(made.id), link: link, emailed: emailed };
+}
+
+/** Optional link back to the website enquiry (Enquiries_&_Requests Reference) this form was sent for. */
+function intakeEnquiryRef_(value) {
+  var ref = cleanText_(value, 40).toUpperCase();
+  if (!ref) return '';
+  if (!/^[A-Z0-9][A-Z0-9-]{2,39}$/.test(ref)) throw new Error('That enquiry reference is not valid.');
+  var sheet = ss_().getSheetByName(CONFIG.TAB_ENQUIRIES);
+  if (!sheet || !findRowByValue_(sheet, 'Reference', ref)) throw new Error('Enquiry ' + ref + ' could not be found. Sync and try again.');
+  return ref;
 }
 
 function intakeReplace_(rec, body) {
@@ -645,6 +714,14 @@ function intakeSendEmail_(rec, link, who) {
   } catch (e) { return false; }
   intakeSetFields_(rec._row, { Timeline_JSON: intakeEvent_(rec, 'Link emailed to ' + email, who) });
   return true;
+}
+
+/** Owner deletes a form so a fresh link can be sent. The row and any answers stay in the sheet, marked Deleted. */
+function intakeDelete_(rec, body) {
+  var fields = { Status: INTAKE_.STATUS_DELETED, Timeline_JSON: intakeEvent_(rec, 'Deleted in the admin console' + (rec.Status === INTAKE_.STATUS_SUBMITTED ? ' (answers kept in the sheet)' : ''), intakeWho_(body)) };
+  if (!/^used:/.test(String(rec.Token_Hash || ''))) fields.Token_Hash = 'used:' + String(rec.Token_Hash || '');
+  intakeSetFields_(rec._row, fields);
+  return { ok: true, intake: intakeAdminRow_(rec.Intake_ID) };
 }
 
 function intakeUpdate_(rec, body) {
