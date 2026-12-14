@@ -1,0 +1,48 @@
+/* ProEase Labs admin – ProEase+ tab. Uses the status pill and empty box from bijak-admin-tab.css. */
+.plus-panel .panel-head{margin-bottom:14px}
+.plus-message{margin:0 0 14px;padding:12px 14px;border:1px solid #b2ddff;border-radius:10px;background:#eff8ff;color:#1849a9;font-size:14px;line-height:1.5}
+.plus-message.ok{background:#ecfdf3;border-color:#abefc6;color:#054f31}
+.plus-message.error{background:#fef3f2;border-color:#fecdca;color:var(--red)}
+.plus-form{margin:0 0 16px}
+.plus-form .project-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+.plus-admins{margin:14px 0 0;padding:0;border:0;min-width:0}
+.plus-admins legend{padding:0;margin-bottom:8px;color:var(--ink-2);font-size:13px;font-weight:730}
+.plus-admins legend small{display:block;margin-top:2px;font-weight:500;color:var(--muted)}
+.plus-admin-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto;gap:10px;align-items:end;margin-bottom:9px}
+.plus-admin-row label{display:grid;gap:6px;min-width:0;color:var(--ink-2);font-size:13px;font-weight:730}
+.plus-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.plus-card{min-width:0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-soft)}
+.plus-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.plus-card h3{margin:0;font-size:16px}
+.plus-code{margin:3px 0 0;font-size:12.5px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.plus-facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0;font-size:13px}
+.plus-facts dt{color:var(--muted)}.plus-facts dd{margin:0}
+.plus-admins-list h4,.plus-master h4,.plus-inline h4{margin:0 0 8px;font-size:13.5px}
+.plus-admin{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--line);border-radius:9px;background:#fff}
+.plus-admin div{display:grid;gap:2px;min-width:0}
+.plus-admin strong{font-size:13.5px}
+.plus-admin span{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.plus-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:12px}
+.plus-inline,.plus-master{margin-top:12px;padding:14px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.plus-inline .plus-admin-row{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}
+.plus-help{margin:0 0 10px;font-size:13px;line-height:1.55;color:var(--muted)}
+.plus-master-steps{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.plus-file{display:inline-flex;flex-direction:column;gap:5px;font-size:13px;font-weight:730;color:var(--ink-2);min-width:0}
+.plus-file input{min-height:auto;padding:7px;font-size:13px;background:var(--surface-soft)}
+.plus-result{margin-top:12px}
+.plus-result .button{margin-top:10px}
+.plus-good{margin:0 0 10px;padding:10px 12px;border-radius:9px;background:#ecfdf3;color:#054f31;font-size:13.5px;line-height:1.5}
+.plus-bad{margin:0 0 10px;padding:10px 12px;border-radius:9px;background:#fef3f2;color:var(--red);font-size:13.5px;line-height:1.5}
+.plus-table{min-width:420px}
+.plus-table td:not(:first-child),.plus-table th:not(:first-child){text-align:right;width:80px}
+.plus-problems{max-height:280px;overflow:auto;margin:0 0 10px;padding:8px 10px 8px 26px;border:1px solid #fecdca;border-radius:9px;background:#fffbfa;font-size:13px;line-height:1.5;color:var(--ink-2)}
+.plus-problems li+li{margin-top:3px}
+@media(max-width:1180px){.plus-list{grid-template-columns:1fr}.plus-form .project-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){
+  .plus-panel{padding:12px}
+  .plus-form .project-fields{grid-template-columns:1fr}
+  .plus-admin-row,.plus-inline .plus-admin-row{grid-template-columns:1fr}
+  .plus-admin{flex-direction:column;align-items:flex-start}
+  .plus-actions .button,.plus-master-steps .button{flex:1 1 100%}
+  .plus-file{width:100%}
+}
