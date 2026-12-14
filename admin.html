@@ -8,6 +8,7 @@
   <link rel="icon" type="image/png" href="./assets/img/favicon.png">
   <link rel="stylesheet" href="./assets/css/admin.css?v=20261213r">
   <link rel="stylesheet" href="./assets/css/bijak-admin-tab.css?v=20261213d">
+  <link rel="stylesheet" href="./assets/css/proease-plus-tab.css?v=20261214a">
 </head>
 <body>
   <main class="shell">
@@ -69,6 +70,7 @@
         <a href="#intake-panel" data-view-link="intake" class="admin-nav-link"><span>✎</span>New project requests</a>
         <a href="#projects-panel" data-view-link="projects" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
         <a href="#bijak-panel" data-view-link="bijak" class="admin-nav-link" data-owner-only><span>✦</span>BijakLearn Junior</a>
+        <a href="#plus-panel" data-view-link="proeaseplus" class="admin-nav-link" data-owner-only><span>▣</span>ProEase+</a>
         <a href="#features-panel" data-view-link="features" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
         <a href="#users-panel" data-view-link="users" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
         <div class="nav-note"><strong>Central workspace</strong><span>Manage your portfolio and customer activity in one place.</span></div>
@@ -109,6 +111,27 @@
         <div class="panel-head"><div><span class="section-kicker">PRODUCT ADMIN</span><h2 id="bijak-title">BijakLearn Junior</h2><p>Memberships, plans and prices, promotions, families, rewards, content and app settings for BijakLearn Junior. Changes apply to the live app.</p></div><div class="section-tools"><span class="bijak-status" id="bijak-status" role="status">Not loaded</span><button class="button ghost small" id="bijak-reload" type="button">Reload</button></div></div>
         <div class="bijak-empty" id="bijak-empty" hidden></div>
         <div id="bijak-admin-host" hidden></div>
+      </section>
+      <section class="panel plus-panel view-hidden" id="plus-panel" data-view="proeaseplus" data-owner-only aria-labelledby="plus-title">
+        <div class="panel-head"><div><span class="section-kicker">PRODUCT ADMIN</span><h2 id="plus-title">ProEase+</h2><p>Set up client companies in ProEase+: create the company from its Labs project, add the superadmins who can sign in, and upload the master file that sets up branches, people, products and opening stock.</p></div><div class="section-tools"><span class="bijak-status" id="plus-status" role="status">Not loaded</span><button class="button ghost small" id="plus-reload" type="button">Reload</button><button class="button primary small" id="plus-new" type="button" hidden>+ New company</button></div></div>
+        <div class="bijak-empty" id="plus-empty" hidden></div>
+        <div id="plus-host" hidden>
+          <div class="plus-message" id="plus-message" role="status" aria-live="polite" hidden></div>
+          <form class="project-form plus-form" id="plus-create-form" hidden novalidate>
+            <div class="project-form-head"><h3>New ProEase+ company</h3><button class="button ghost small" id="plus-create-cancel" type="button">Cancel</button></div>
+            <div class="project-fields">
+              <label>Labs project<select id="plus-project"><option value="">Choose a project</option></select></label>
+              <label>Labs project code<input id="plus-code" maxlength="40" autocomplete="off" spellcheck="false" placeholder="KOPI-CORNER-A1B2C3" required></label>
+              <label>Company name<input id="plus-name" maxlength="120" required></label>
+              <label>Country<select id="plus-country"><option value="MY">Malaysia</option><option value="SG">Singapore</option></select></label>
+              <label>Plan<select id="plus-plan"><option value="both">ERP and HR</option><option value="erp">ERP only</option><option value="hrm">HR only</option><option value="trial">Trial (14 days)</option></select></label>
+              <label>Business type<select id="plus-type"><option value="retail">Retail</option><option value="fnb">Food and drink</option><option value="trading">Trading</option><option value="workshop">Workshop</option><option value="services">Services</option><option value="construction">Construction</option><option value="other">Other</option></select></label>
+            </div>
+            <fieldset class="plus-admins"><legend>Superadmins <small>The first one becomes the owner. Only these emails can sign in until you upload the master file.</small></legend><div id="plus-admin-rows"></div><button class="button ghost small" id="plus-admin-add" type="button">+ Add another</button></fieldset>
+            <div class="project-actions"><button class="button primary" id="plus-create-save" type="submit">Create company</button></div>
+          </form>
+          <div class="plus-list" id="plus-list"></div>
+        </div>
       </section>
       <section class="panel features-panel" id="features-panel" data-view="features" data-owner-only aria-labelledby="features-title">
         <div class="panel-head"><div><span class="section-kicker">SERVICE CATALOGUE</span><h2 id="features-title">Website build features &amp; rates</h2><p>Choose the standard options customers can request and set your default charge for quotations.</p></div><button class="button primary small" id="new-feature" type="button">+ Add feature</button></div>
@@ -272,7 +295,8 @@
   <script src="./assets/js/intake-prefill.js?v=20261213b"></script>
   <script src="./assets/js/billing.js?v=20261213b"></script>
   <script src="./assets/js/customer-lookup.js?v=20261213b"></script>
-  <script src="./assets/js/admin.js?v=20261213d"></script>
+  <script src="./assets/js/admin.js?v=20261214a"></script>
   <script src="./assets/js/bijak-admin-tab.js?v=20261213e"></script>
+  <script src="./assets/js/proease-plus-tab.js?v=20261214a"></script>
 </body>
 </html>

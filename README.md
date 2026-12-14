@@ -134,3 +134,14 @@ Run `node tools/test_intake.js` to test the intake logic against mocks, and `nod
 - **Follow-up and reminder messages**: sent quotations show how long they have waited (highlighted after 3 days) with **Follow up on WhatsApp**; unpaid invoices have **Payment reminder**. Both open WhatsApp with a message naming the related quotation, invoice and request numbers. Edit the wording in `Company_Profile` → `whatsapp_followup_message` and `whatsapp_payment_reminder_message` (placeholders `{first_name}`, `{name}`, `{brand}`, `{quote_no}`, `{invoice_no}`, `{documents}`, `{total}`, `{link}`, `{valid_until}`, `{due_date}`).
 
 Run `node tools/test_customers.js` for the customer list, stages, due dates, messages and the Payments tab.
+
+## ProEase+ client set-up (admin console → ProEase+ tab)
+
+ProEase+ has no public sign-up. Client companies, their superadmins and their master file are set up from the **ProEase+** tab in `/admin.html` (owner only).
+
+1. In the Google Sheet: **ProEase CMS → ProEase+: connect**. It saves a connection key in this script's Script Properties (`PROEASE_PLUS_BRIDGE_SECRET`) and shows it.
+2. In Render: **proease-plus → Environment** → add `LABS_BRIDGE_SECRET` with the same key and save. If ProEase+ is not at `https://proease-plus.onrender.com`, add the Script Property `PROEASE_PLUS_API_URL` here with its address.
+3. Deploy this Apps Script (it needs `ProEasePlus.gs` and the updated `Code.gs`), then **ProEase CMS → ProEase+: check connection**.
+4. In the ProEase+ tab: **+ New company** (pick the Labs project, name, country, plan and one to five superadmins), then on the company card **Master file** → download the blank file, fill it in, upload it, read the check and confirm.
+
+Only the superadmins and the people on the master file's Users sheet can sign in to ProEase+. Opening stock from the file waits in ProEase+ until a head-office storekeeper or superadmin posts it.
