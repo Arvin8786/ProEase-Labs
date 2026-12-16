@@ -164,7 +164,8 @@ function setupToken_(body) {
   var project = setupProject_(body.projectId);
   var product = regProductOfProject_(project), conn = regConnector_(product.connector);
   if (conn.mode !== 'signed-direct') throw new Error(product.name + ' has no connector that supports this action.');
-  if (conn.routes && !Object.keys(conn.routes).some(function (k) { return conn.routes[k].scope === scope; })) throw new Error(product.name + ' does not support this action.');
+  // labs:entitlements exists only on the generic-signed connector; every other scope is one of the original ProEase+ scopes.
+  if (scope === 'labs:entitlements' ? conn.id !== 'generic-signed' : SETUP_.SCOPES.indexOf(scope) === -1) throw new Error(product.name + ' does not support this action.');
   if (!regCan_(product, REG_SCOPE_CAP_[scope])) throw new Error(product.name + ' does not support this action.');
   var baseUrl = setupBaseUrl_(project, product);
   var code = project.Project_Code, companyId = String(project.ProEasePlus_Company_ID || '');

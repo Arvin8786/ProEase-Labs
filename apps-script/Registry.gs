@@ -58,6 +58,7 @@ var REG_CONNECTOR_DEFS_ = {
     caps: ['create_account', 'import_data', 'set_status', 'summary'],
     routes: {
       createAccount: { scope: 'labs:company', method: 'POST', path: '/api/labs/company' },
+      restoreOwner: { scope: 'labs:restoreOwner', method: 'POST', path: '/api/labs/company/restore-owner' },
       templates: { scope: 'labs:templates', method: 'GET', path: '/api/labs/templates' },
       importPreview: { scope: 'labs:import:preview', method: 'POST', path: '/api/labs/import/preview' },
       importApply: { scope: 'labs:import:apply', method: 'POST', path: '/api/labs/import/apply' },
@@ -71,6 +72,7 @@ var REG_CONNECTOR_DEFS_ = {
     caps: ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary'],
     routes: {
       createAccount: { scope: 'labs:company', method: 'POST', path: '/api/labs/company' },
+      restoreOwner: { scope: 'labs:restoreOwner', method: 'POST', path: '/api/labs/company/restore-owner' },
       templates: { scope: 'labs:templates', method: 'GET', path: '/api/labs/templates' },
       importPreview: { scope: 'labs:import:preview', method: 'POST', path: '/api/labs/import/preview' },
       importApply: { scope: 'labs:import:apply', method: 'POST', path: '/api/labs/import/apply' },
