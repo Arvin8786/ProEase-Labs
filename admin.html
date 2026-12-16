@@ -8,6 +8,7 @@
   <link rel="icon" type="image/png" href="./assets/img/favicon.png">
   <link rel="stylesheet" href="./assets/css/admin.css?v=20261213r">
   <link rel="stylesheet" href="./assets/css/bijak-admin-tab.css?v=20261213d">
+  <link rel="stylesheet" href="./assets/css/setup.css?v=20261216b">
 </head>
 <body>
   <main class="shell">
@@ -68,6 +69,7 @@
         <a href="#payments-panel" data-view-link="payments" class="admin-nav-link" data-owner-only><span>✓</span>Payments</a>
         <a href="#intake-panel" data-view-link="intake" class="admin-nav-link"><span>✎</span>New project requests</a>
         <a href="#projects-panel" data-view-link="projects" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
+        <a href="#setup-panel" data-view-link="setup" class="admin-nav-link" data-owner-only><span>⚙</span>Customer setup</a>
         <a href="#bijak-panel" data-view-link="bijak" class="admin-nav-link" data-owner-only><span>✦</span>BijakLearn Junior</a>
         <a href="#features-panel" data-view-link="features" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
         <a href="#users-panel" data-view-link="users" class="admin-nav-link" data-owner-only><span>♙</span>Team access</a>
@@ -104,6 +106,28 @@
           </div>
           <div class="project-actions"><button class="button primary" type="submit">Save project</button></div>
         </form>
+      </section>
+      <section class="panel setup-panel view-hidden" id="setup-panel" data-view="setup" data-owner-only aria-labelledby="setup-title">
+        <div class="panel-head"><div><span class="section-kicker">CUSTOMER SETUP</span><h2 id="setup-title">Customer setup</h2><p>After payment is confirmed: approve the project, create the customer's ProEase+ company, import their master files, then mark them ready. Files go from this page straight to ProEase+. Nothing from a file is saved in the Google Sheet.</p></div><button class="button primary small" id="setup-new" type="button">+ Approve a paid quotation</button></div>
+        <div class="setup-status" id="setup-status" role="status" aria-live="polite" hidden></div>
+        <form id="setup-approve-form" class="project-form" hidden>
+          <div class="project-form-head"><h3>Approve for setup</h3><button class="button ghost small" id="setup-approve-cancel" type="button">Cancel</button></div>
+          <div class="project-fields">
+            <label>Paid quotation<select id="setup-quote" required></select></label>
+            <label>Project<select id="setup-project"></select></label>
+            <label>Project name<input id="setup-name" maxlength="140" required></label>
+            <label>Customer's fill-up form (optional)<select id="setup-intake"></select></label>
+            <label>Estimated duration (months)<input id="setup-months" type="number" min="0.5" max="36" step="0.5" value="3" required></label>
+            <label>Start date<input id="setup-start" type="date" required></label>
+            <label>Target date<input id="setup-target" type="date" required></label>
+          </div>
+          <p class="user-code-help">Approving gives the project its code (PRJ-year-number) and starts it at the Approved stage. Only paid quotations can be approved.</p>
+          <div class="project-actions"><button class="button primary" type="submit" id="setup-approve-save">Approve for setup</button></div>
+        </form>
+        <div class="customer-split">
+          <div class="customer-list" id="setup-list"><div class="empty">Sign in and refresh to load setup projects.</div></div>
+          <div class="customer-detail setup-detail" id="setup-detail"><div class="empty">Select a project, or approve a paid quotation to start one.</div></div>
+        </div>
       </section>
       <section class="panel bijak-panel view-hidden" id="bijak-panel" data-view="bijak" data-owner-only aria-labelledby="bijak-title">
         <div class="panel-head"><div><span class="section-kicker">PRODUCT ADMIN</span><h2 id="bijak-title">BijakLearn Junior</h2><p>Memberships, plans and prices, promotions, families, rewards, content and app settings for BijakLearn Junior. Changes apply to the live app.</p></div><div class="section-tools"><span class="bijak-status" id="bijak-status" role="status">Not loaded</span><button class="button ghost small" id="bijak-reload" type="button">Reload</button></div></div>
@@ -263,6 +287,7 @@
       <footer class="console-foot">Quotation amounts are prepared from the sheet catalogue and your per-customer line edits. Review every quotation before sending.</footer>
       </div>
       </div>
+      <dialog id="setup-company-dialog" class="document-dialog setup-dialog" aria-labelledby="setup-company-title"></dialog>
       <dialog id="pdf-dialog" class="document-dialog" aria-labelledby="pdf-dialog-title"><div class="document-dialog-head"><div><span class="section-kicker">DOCUMENT PREVIEW</span><h2 id="pdf-dialog-title">Quotation</h2></div><button class="button ghost small" id="close-pdf-dialog" type="button">Close</button></div><iframe id="pdf-frame" title="Generated document preview"></iframe></dialog>
       <dialog id="receipt-dialog" class="document-dialog receipt-dialog" aria-labelledby="receipt-title"><div class="document-dialog-head"><div><span class="section-kicker">PAYMENT RECORD</span><h2 id="receipt-title">Create a receipt</h2><p class="muted">Enter the payment received before generating a receipt.</p></div><button class="button ghost small" id="close-receipt-dialog" type="button">Close</button></div><form id="receipt-form"><div class="project-fields"><label>Amount received<input id="receipt-amount" type="number" min="0.01" step="0.01" required></label><label>Payment method<select id="receipt-method"><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Online payment</option><option>Other</option></select></label><label>Payment date<input id="receipt-date" type="date" required></label><label>Payment reference<input id="receipt-reference" maxlength="120" placeholder="Transaction reference (optional)"></label></div><div class="project-actions"><button class="button primary" type="submit">Generate receipt PDF</button></div></form></dialog>
     </section>
@@ -272,7 +297,9 @@
   <script src="./assets/js/intake-prefill.js?v=20261213b"></script>
   <script src="./assets/js/billing.js?v=20261213b"></script>
   <script src="./assets/js/customer-lookup.js?v=20261213b"></script>
-  <script src="./assets/js/admin.js?v=20261213d"></script>
+  <script src="./assets/js/admin.js?v=20261216b"></script>
   <script src="./assets/js/bijak-admin-tab.js?v=20261213e"></script>
+  <script src="./assets/js/setup-core.js?v=20261216b"></script>
+  <script src="./assets/js/setup.js?v=20261216b"></script>
 </body>
 </html>

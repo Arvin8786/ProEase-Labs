@@ -203,7 +203,8 @@ function requireSession_(token) {
 function ownerOnlyAction_(action) {
   return ['adminQuoteMarkAccepted', 'adminCustomersRebuild', 'adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage', 'adminEnquiryAdd'].indexOf(action) !== -1 ||
     (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(action) !== -1) ||
-    (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(action) !== -1);
+    (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(action) !== -1) ||
+    (typeof SETUP_ADMIN_ACTIONS_ !== 'undefined' && SETUP_ADMIN_ACTIONS_.indexOf(action) !== -1);
 }
 
 function workerLogin_(body) {
@@ -258,7 +259,7 @@ function adminAction_(body) {
     var cms = getCms_(true);
     syncProjectDirectory_();
     var projects = sheetObjects_(CONFIG.TAB_PROJECTS, 500);
-    if (body.sessionRole === 'worker') projects.forEach(function (p) { p.Admin_URL = ''; });
+    if (body.sessionRole === 'worker') projects.forEach(function (p) { p.Admin_URL = ''; if (typeof setupStripForWorker_ === 'function') setupStripForWorker_(p); });
     return {
       ok: true,
       adminVersion: 2,
@@ -275,11 +276,16 @@ function adminAction_(body) {
       users: body.sessionRole === 'owner' ? sheetObjects_(CONFIG.TAB_USERS, 500).map(publicUser_) : [],
       // Owner and team (read-only) both see intake requests. The token hash is never sent.
       intakeRequests: typeof intakeAdminRows_ === 'function' ? intakeAdminRows_() : [],
-      intakeQuestions: typeof intakeQuestions_ === 'function' ? intakeQuestions_() : []
+      intakeQuestions: typeof intakeQuestions_ === 'function' ? intakeQuestions_() : [],
+      // Customer setup: import log (counts, dates and outcomes only) and the fixed lists the console shows.
+      setupImports: body.sessionRole === 'owner' && typeof setupImportRows_ === 'function' ? setupImportRows_() : [],
+      setupStages: typeof SETUP_ !== 'undefined' ? SETUP_.STAGES : [],
+      setupFileStatuses: typeof SETUP_ !== 'undefined' ? SETUP_.FILE_STATUSES : []
     };
   }
   if (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return intakeAdminAction_(body);
   if (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return bijakAdminAction_(body);
+  if (typeof SETUP_ADMIN_ACTIONS_ !== 'undefined' && SETUP_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return setupAdminAction_(body);
   if (body.action === 'adminProjectSave') return saveProject_(body.project || {});
   if (body.action === 'adminUserSave') return saveWorker_(body.user || {});
   if (body.action === 'adminFeatureSave') return saveWebsiteFeature_(body.feature || {});
@@ -445,6 +451,7 @@ function addManualEnquiry_(input, body) {
 }
 
 /** Enquiries_&_Requests and Quotations columns, plus the ones added for the customer list and due dates. */
+function projectHeaders_() { return typeof SETUP_PROJECT_HEADERS_ !== 'undefined' ? SEED.projectHeaders.concat(SETUP_PROJECT_HEADERS_) : SEED.projectHeaders; }
 function enquiryHeaders_() { return SEED.enquiryHeaders.indexOf('Customer_ID') === -1 ? SEED.enquiryHeaders.concat(['Customer_ID']) : SEED.enquiryHeaders; }
 function quoteHeaders_() {
   return SEED.quoteHeaders.concat(['Customer_ID', 'Due_Date'].filter(function (h) { return SEED.quoteHeaders.indexOf(h) === -1; }));
@@ -612,7 +619,7 @@ function sheetObjects_(tabName, limit) {
 
 /** Keep a central project directory seeded from the product catalogue, without replacing edits. */
 function syncProjectDirectory_() {
-  var projects = getOrCreateTab_(CONFIG.TAB_PROJECTS, SEED.projectHeaders);
+  var projects = getOrCreateTab_(CONFIG.TAB_PROJECTS, projectHeaders_());
   var productSheet = ss_().getSheetByName(CONFIG.TAB_PRODUCTS);
   if (!productSheet || productSheet.getLastRow() < 2) return;
   var values = productSheet.getDataRange().getDisplayValues();
@@ -665,7 +672,7 @@ function saveProject_(input) {
     Notes: cleanText_(input.Notes, 1000),
     Updated_At: new Date()
   };
-  var sheet = getOrCreateTab_(CONFIG.TAB_PROJECTS, SEED.projectHeaders);
+  var sheet = getOrCreateTab_(CONFIG.TAB_PROJECTS, projectHeaders_());
   var rowNumber = findRowByValue_(sheet, 'Project_ID', id);
   if (rowNumber) writeObjectRow_(sheet, rowNumber, project);
   else appendObject_(sheet, project);
@@ -869,6 +876,9 @@ function onOpen() {
     .addSeparator()
     .addItem('BijakLearn Junior: connect', 'configureBijakBridge')
     .addItem('BijakLearn Junior: check connection', 'checkBijakBridge')
+    .addSeparator()
+    .addItem('ProEase+ setup: set signing secret', 'configureSigningSecret')
+    .addItem('ProEase+ setup: check signing secret', 'checkSigningSecret')
     .addToUi();
 }
 
@@ -917,7 +927,7 @@ function setupSheets() {
   }
   products.setFrozenColumns(4);
 
-  getOrCreateTab_(CONFIG.TAB_PROJECTS, SEED.projectHeaders);
+  getOrCreateTab_(CONFIG.TAB_PROJECTS, projectHeaders_());
   syncProjectDirectory_();
   var featureSheet = getOrCreateTab_(CONFIG.TAB_FEATURES, SEED.featureHeaders);
   if (featureSheet.getLastRow() < 2 && SEED.websiteFeatures.length) {
@@ -941,6 +951,7 @@ function setupSheets() {
   }
   enquiries.getRange(2, 1, 1000, 1).setNumberFormat('yyyy-mm-dd hh:mm:ss');
   if (typeof setupIntakeTabs_ === 'function') setupIntakeTabs_();
+  if (typeof setupSetupTabs_ === 'function') setupSetupTabs_();
 
   // Billing settings and the payment ledger, then the customer list from existing records.
   if (companyKeys.indexOf('invoice_due_days') === -1) {
