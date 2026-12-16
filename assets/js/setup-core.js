@@ -63,15 +63,21 @@
      These mirror apps-script/Setup.gs (the server enforces them; the console uses them to explain and to grey buttons out).
      tools/test_setup_client.js runs both over the same cases so they cannot drift apart. */
 
-  function stageProblem(project, to) {
-    var to_ = STAGES.indexOf(to);
+  /** The original ProEase+ rules as stage rows. Other products bring their own rows from the registry (Stage_Templates). */
+  var LEGACY_STAGE_ROWS = STAGES.map(function (n) { return { name: n, requiresCompany: STAGES.indexOf(n) >= STAGES.indexOf('Data import'), readyGate: STAGES.indexOf(n) >= STAGES.indexOf('Go-live') }; });
+  function firstFlag(rows, key) { for (var i = 0; i < rows.length; i++) if (rows[i][key]) return i; return -1; }
+
+  /** rows: [{name, requiresCompany, readyGate}] for this project's product; productName only words the message. */
+  function stageProblem(project, to, rows, productName) {
+    rows = rows || LEGACY_STAGE_ROWS; productName = productName || 'ProEase+';
+    var names = rows.map(function (r) { return r.name; }), to_ = names.indexOf(to);
     if (to_ === -1) return 'Unknown stage.';
     if (!project || !project.Project_Code) return 'Approve the project for setup first.';
     if (project.Setup_Stage === to) return 'The project is already in ' + to + '.';
-    var ready = project.Setup_Status === 'Ready';
-    if (to_ >= STAGES.indexOf('Data import') && !project.ProEasePlus_Company_ID) return 'Create the ProEase+ company before moving to ' + to + '.';
-    if (to_ >= STAGES.indexOf('Go-live') && !ready) return 'Use "Ready for customer" to reach ' + to + '. It checks payment, imports and the owner invite.';
-    if (to_ < STAGES.indexOf('Go-live') && ready) return 'This company is marked ready. Set it back to Setup before moving to ' + to + '.';
+    var ready = project.Setup_Status === 'Ready', fc = firstFlag(rows, 'requiresCompany'), fr = firstFlag(rows, 'readyGate');
+    if (fc !== -1 && to_ >= fc && !project.ProEasePlus_Company_ID) return 'Create the ' + productName + ' company before moving to ' + to + '.';
+    if (fr !== -1 && to_ >= fr && !ready) return 'Use "Ready for customer" to reach ' + to + '. It checks payment, imports and the owner invite.';
+    if (fr !== -1 && to_ < fr && ready) return 'This company is marked ready. Set it back to Setup before moving to ' + to + '.';
     return '';
   }
 

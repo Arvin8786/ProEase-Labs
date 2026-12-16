@@ -118,6 +118,7 @@
       state.inquiryCategories = data.inquiryCategories || [];
       state.enquiryChannels = data.enquiryChannels || [];
       state.company = data.company || {};
+      state.registry = data.registry || null;
       state.currency = (data.company && data.company.currency) || 'MYR';
       document.getElementById('feature-price-label').childNodes[0].textContent = 'Default charge (' + (state.currency === 'MYR' ? 'RM' : state.currency) + ')';
       document.getElementById('metric-projects').textContent = state.projects.length;

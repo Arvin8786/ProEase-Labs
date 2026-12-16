@@ -696,6 +696,8 @@ function adminQuoteMessage_(quoteId, kind) {
   if (kind === 'followup' || kind === 'reminder') {
     var co = payCompany_() || {}, fu = customerForQuote_(quote);
     var tpl = kind === 'reminder' ? co.whatsapp_payment_reminder_message : co.whatsapp_followup_message;
+    // Wording for this quotation's product, when one is set in Message_Templates; else the company default above.
+    if (typeof regMessage_ === 'function') tpl = regMessage_(quote.Product_Slug, kind, tpl);
     return { ok: true, kind: kind, text: followUpText_(quote, kind, tpl, paySettings_().brand, quoteLiveLink_(quote)),
       phone: String(quote.Customer_Phone || '') || (fu && fu.Phone) || '', email: String(quote.Customer_Email || '') || (fu && fu.Email) || '', link: quoteLiveLink_(quote) };
   }
