@@ -116,7 +116,7 @@ t('company form: dropdown ids are exactly the ProEase+ ones', () => {
 t('company form: intake answers prefill only where they clearly map; the rest stays blank', () => {
   const quote = { Quote_ID: 'Q-1', Customer_Name: 'Aisyah', Customer_Company: 'Kedai Aisyah', Customer_Email: 'Q@X.test' };
   const f = Core.prefillCompany({ q_business_name: 'Kedai Aisyah Sdn Bhd', q_reg_no: '202301012345', q_email: 'aisyah@x.test', q_pp_scope: 'Both ERP and HRM', q_country: 'Malaysia', q_pp_industry: 'A small café', q_outlets: '3', q_your_name: 'Aisyah Rahman' }, quote, { Project_Name: 'Kedai' });
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(f)), { businessName: 'Kedai Aisyah Sdn Bhd', loginCode: '', registrationNumber: '202301012345', country: 'MY', industryPreset: 'cafe', industryAddOns: [], sizeTier: '', plan: 'both', plannedBranches: '3', ownerName: 'Aisyah Rahman', ownerEmail: 'aisyah@x.test' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(f)), { businessName: 'Kedai Aisyah Sdn Bhd', loginCode: '', registrationNumber: '202301012345', country: 'MY', industryPreset: 'cafe', industryAddOns: [], sizeTier: '', plan: 'both', plannedBranches: '3', ownerName: 'Aisyah Rahman', ownerEmail: 'aisyah@x.test', seatLimit: '', extraSeats: '' });
   const bare = Core.prefillCompany(null, quote, { Project_Name: 'Only Project' });
   assert.strictEqual(bare.businessName, 'Kedai Aisyah'); assert.strictEqual(bare.ownerEmail, 'Q@X.test');
   for (const k of ['registrationNumber', 'country', 'industryPreset', 'sizeTier', 'plan', 'plannedBranches']) assert.strictEqual(bare[k], '', k + ' stays blank when nothing maps');
@@ -125,11 +125,11 @@ t('company form: intake answers prefill only where they clearly map; the rest st
   assert.strictEqual(Core.prefillCompany({ q_pp_scope: 'ERP only' }, {}, {}).plan, 'erp'); assert.strictEqual(Core.prefillCompany({ q_pp_scope: 'HRM payroll' }, {}, {}).plan, 'hrm');
   assert.strictEqual(Core.prefillCompany({ q_pp_industry: 'Hawker stall' }, {}, {}).industryPreset, 'hawker'); assert.strictEqual(Core.prefillCompany({ q_pp_industry: 'Spaceship repair' }, {}, {}).industryPreset, '');
 });
-const goodForm = () => ({ businessName: ' Kedai Aisyah ', loginCode: ' kedai01 ', registrationNumber: '202301012345', country: 'MY', industryPreset: 'cafe', industryAddOns: ['grocery'], sizeTier: 'small', plan: 'both', plannedBranches: '2', ownerName: 'Aisyah', ownerEmail: ' Aisyah@X.test ' });
+const goodForm = () => ({ businessName: ' Kedai Aisyah ', loginCode: ' kedai01 ', registrationNumber: '202301012345', country: 'MY', industryPreset: 'cafe', industryAddOns: ['grocery'], sizeTier: 'small', plan: 'both', plannedBranches: '2', ownerName: 'Aisyah', ownerEmail: ' Aisyah@X.test ', seatLimit: '20', extraSeats: '' });
 t('company payload has exactly the documented fields, with the project code; problems are listed before any call', () => {
   const body = Core.buildCompanyPayload(goodForm(), 'PRJ-2026-001');
-  assert.deepStrictEqual(Object.keys(body).sort(), ['businessName', 'country', 'industryAddOns', 'industryPreset', 'labsProjectCode', 'loginCode', 'ownerEmail', 'ownerName', 'plan', 'plannedBranches', 'registrationNumber', 'sizeTier']);
-  assert.strictEqual(body.loginCode, 'KEDAI01', 'capital letters, trimmed'); assert.strictEqual(body.labsProjectCode, 'PRJ-2026-001'); assert.strictEqual(body.businessName, 'Kedai Aisyah'); assert.strictEqual(body.ownerEmail, 'aisyah@x.test'); assert.strictEqual(body.plannedBranches, 2); assert.deepStrictEqual(body.industryAddOns, ['grocery']);
+  assert.deepStrictEqual(Object.keys(body).sort(), ['businessName', 'country', 'industryAddOns', 'industryPreset', 'labsProjectCode', 'loginCode', 'ownerEmail', 'ownerName', 'plan', 'plannedBranches', 'registrationNumber', 'seatLimit', 'sizeTier']);
+  assert.strictEqual(body.loginCode, 'KEDAI01', 'capital letters, trimmed'); assert.strictEqual(body.labsProjectCode, 'PRJ-2026-001'); assert.strictEqual(body.businessName, 'Kedai Aisyah'); assert.strictEqual(body.ownerEmail, 'aisyah@x.test'); assert.strictEqual(body.seatLimit, 20); assert.strictEqual(body.plannedBranches, 2); assert.deepStrictEqual(body.industryAddOns, ['grocery']);
   assert.deepStrictEqual(Core.companyProblems(goodForm()), []);
   const bad = (o) => Core.companyProblems(Object.assign(goodForm(), o)).join(' ');
   assert.match(bad({ businessName: '' }), /business name/i); assert.match(bad({ country: '' }), /country/i); assert.match(bad({ country: 'TH' }), /country/i);
@@ -139,34 +139,37 @@ t('company payload has exactly the documented fields, with the project code; pro
   assert.match(bad({ sizeTier: '' }), /size/i); assert.match(bad({ plan: 'all' }), /plan/i);
   for (const v of ['', '-1', '201', 'many']) assert.match(bad({ plannedBranches: v }), /0 to 200/, v);
   assert.strictEqual(Core.companyProblems(Object.assign(goodForm(), { plannedBranches: '0' })).length, 0); assert.strictEqual(Core.companyProblems(Object.assign(goodForm(), { plannedBranches: '200' })).length, 0);
-  assert.match(bad({ loginCode: '' }), /login code/i); assert.match(bad({ loginCode: 'AB' }), /3 to 20/); assert.match(bad({ loginCode: 'KEDAI 01' }), /3 to 20/); assert.match(bad({ loginCode: 'KEDAI-01' }), /3 to 20/);
-  assert.match(bad({ ownerName: '' }), /owner name/i); assert.match(bad({ ownerEmail: 'nope' }), /owner email/i);
+  assert.strictEqual(bad({ loginCode: '' }), '', 'a blank login code is fine: ProEase+ makes one'); assert.ok(!('loginCode' in Core.buildCompanyPayload(Object.assign(goodForm(), { loginCode: '' }), 'PRJ-2026-001')), 'blank code is not sent');
+  for (const v of ['AB', 'ABC', 'ABCDEFGHIJK', 'KEDAI 01', 'KEDAI-01']) assert.match(bad({ loginCode: v }), /4 to 10/, v);
+  for (const v of ['ABCD', 'abcdefghij', 'K1']) if (v.length >= 4) assert.strictEqual(bad({ loginCode: v }), '', v);
+  assert.match(bad({ ownerName: '' }), /owner name/i); assert.match(bad({ ownerEmail: 'nope' }), /owner email/i); assert.strictEqual(bad({ ownerEmail: '' }), '', 'owner email is optional');
+  assert.match(bad({ seatLimit: '0' }), /seat/i); assert.match(bad({ extraSeats: '-1' }), /seat/i);
 });
 t('login code: suggested from the business name, letters and numbers only, editable', () => {
   const f = Core.suggestLoginCode;
-  assert.strictEqual(f('Kedai Aisyah Sdn Bhd'), 'KEDAIAISYAH'); assert.strictEqual(f('Lim & Sons Trading'), 'LIMSONS'); assert.strictEqual(f('Café Bunga Raya Enterprise'), 'CAFEBUNGARAY');
-  assert.strictEqual(f('7-Eleven Cheras'), '7ELEVENCHERA'); assert.strictEqual(f('A'), ''); assert.strictEqual(f(''), ''); assert.strictEqual(f(null), '');
-  for (const n of ['Kedai Aisyah Sdn Bhd', 'Pasar Raya Mega Jaya Berhad', '日本語 Shop', '  <script>x</script> Mart ']) { const c = f(n); assert.ok(c === '' || /^[A-Z0-9]{3,12}$/.test(c), n + ' => ' + c); assert.strictEqual(Core.loginCodeProblem(c) === '', c !== ''); }
-  assert.strictEqual(Core.loginCodeProblem('KEDAI01'), ''); assert.strictEqual(Core.loginCodeProblem('a'.repeat(21)).length > 0, true);
+  assert.strictEqual(f('Kedai Aisyah Sdn Bhd'), 'KEDAIAISYA'); assert.strictEqual(f('Lim & Sons Trading'), 'LIMSONS'); assert.strictEqual(f('Café Bunga Raya Enterprise'), 'CAFEBUNGAR');
+  assert.strictEqual(f('7-Eleven Cheras'), '7ELEVENCHE'); assert.strictEqual(f('A'), ''); assert.strictEqual(f('Ab'), ''); assert.strictEqual(f('Abc'), ''); assert.strictEqual(f(''), ''); assert.strictEqual(f(null), '');
+  for (const n of ['Kedai Aisyah Sdn Bhd', 'Pasar Raya Mega Jaya Berhad', '日本語 Shop', '  <script>x</script> Mart ']) { const c = f(n); assert.ok(c === '' || /^[A-Z0-9]{4,10}$/.test(c), n + ' => ' + c); assert.strictEqual(Core.loginCodeProblem(c) === '', c !== ''); }
+  assert.strictEqual(Core.loginCodeProblem('KEDAI01'), ''); assert.strictEqual(Core.loginCodeProblem('a'.repeat(11)).length > 0, true); assert.strictEqual(Core.loginCodeProblem('abc').length > 0, true); assert.strictEqual(Core.loginCodeProblem('').length, 0);
 });
 t('owner access: only a secure link is accepted; nothing else becomes something to click', () => {
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(Core.ownerAccess({ activationLink: 'https://app.example.com/activate?t=1', loginCode: 'KEDAI01' }))), { link: 'https://app.example.com/activate?t=1', loginCode: 'KEDAI01' });
-  for (const bad of ['javascript:alert(1)', 'http://app.example.com/a', 'data:text/html,x', 'https://user:pw@app.example.com/a', '', null, 'not a url']) assert.strictEqual(Core.ownerAccess({ activationLink: bad }).link, '', String(bad));
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(Core.ownerAccess(null))), { link: '', loginCode: '' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(Core.ownerAccess({ loginCode: 'KEDAI01', ownerUsername: 'aisyah', ownerActivation: { code: 'A1B2C3', expiresAt: '2027-01-01T00:00:00Z', url: 'https://app.example.com/activate?t=1' } }))), { link: 'https://app.example.com/activate?t=1', activationCode: 'A1B2C3', expiresAt: '2027-01-01T00:00:00Z', loginCode: 'KEDAI01', username: 'aisyah' });
+  for (const bad of ['javascript:alert(1)', 'http://app.example.com/a', 'data:text/html,x', 'https://user:pw@app.example.com/a', '', null, 'not a url']) assert.strictEqual(Core.ownerAccess({ ownerActivation: { url: bad } }).link, '', String(bad));
+  const none = JSON.parse(JSON.stringify(Core.ownerAccess(null))); assert.strictEqual(none.link, ''); assert.strictEqual(none.activationCode, ''); assert.strictEqual(none.loginCode, '');
 });
 t('seats: allowed, used, adds and over by are read from the preview (top level, totals or the staff file)', () => {
   const base = realPreview();
   assert.strictEqual(Core.summarisePreview(base).seats, null, 'absent when ProEase+ sends none');
-  const a = JSON.parse(JSON.stringify(Core.summarisePreview(Object.assign(base, { seats: { allowed: 5, used: 3, adds: 4, overBy: 2 } })).seats)); assert.deepStrictEqual(a, { allowed: 5, used: 3, adds: 4, overBy: 2 });
-  const b = realPreview(); b.files[0].seats = { allowed: 10, used: 2, adds: 3 }; assert.deepStrictEqual(JSON.parse(JSON.stringify(Core.summarisePreview(b).seats)), { allowed: 10, used: 2, adds: 3, overBy: 0 });
-  const c = realPreview(); c.files[0].seats = { allowed: 2, used: 2, adds: 3 }; assert.strictEqual(Core.summarisePreview(c).seats.overBy, 3);
+  const a = JSON.parse(JSON.stringify(Core.summarisePreview(Object.assign(base, { seats: { allowed: 5, used: 3, adds: 4, over: 2 } })).seats)); assert.deepStrictEqual(a, { allowed: 5, used: 3, adds: 4, over: 2 });
+  const b = realPreview(); b.files[0].seats = { allowed: 10, used: 2, adds: 3 }; assert.deepStrictEqual(JSON.parse(JSON.stringify(Core.summarisePreview(b).seats)), { allowed: 10, used: 2, adds: 3, over: 0 });
+  const c = realPreview(); c.files[0].seats = { allowed: 2, used: 2, adds: 3 }; assert.strictEqual(Core.summarisePreview(c).seats.over, 3);
   assert.ok(!JSON.stringify(Core.previewRecord(Core.summarisePreview(a === null ? base : realPreview()))).includes('seats'), 'seat detail is not sent to the sheet');
 });
 t('company result: 201 and a 200 repeat are both success with the same company ID', () => {
-  const a = Core.companyResult({ status: 201, data: { companyId: 'cmp1', created: true, status: 'setup', ownerStaffId: 'EXE0001', invitation: 'recorded' } });
-  const b = Core.companyResult({ status: 200, data: { companyId: 'cmp1', created: false, status: 'setup', ownerStaffId: 'EXE0001', invitation: 'recorded' } });
+  const a = Core.companyResult({ status: 201, data: { companyId: 'cmp1', created: true, status: 'setup', ownerStaffId: 'EXE0001', loginCode: 'KEDAI01', ownerUsername: 'aisyah', ownerActivation: { code: 'A1B2C3', url: 'https://app.example.com/activate?t=1' } } });
+  const b = Core.companyResult({ status: 200, data: { companyId: 'cmp1', created: false, status: 'setup', ownerStaffId: 'EXE0001', note: 'The company already exists. To give the owner a new link, call labs:restoreOwner.' } });
   assert.strictEqual(a.companyId, 'cmp1'); assert.strictEqual(a.created, true); assert.strictEqual(a.repeat, false);
-  assert.strictEqual(b.companyId, 'cmp1'); assert.strictEqual(b.created, false); assert.strictEqual(b.repeat, true); assert.strictEqual(b.ownerStaffId, 'EXE0001');
+  assert.strictEqual(b.companyId, 'cmp1'); assert.strictEqual(b.created, false); assert.strictEqual(b.repeat, true); assert.strictEqual(b.ownerStaffId, 'EXE0001'); assert.ok(a.access.link); assert.strictEqual(b.access.link, ''); assert.match(b.note, /restoreOwner/);
   assert.strictEqual(Core.companyResult({ status: 200, data: {} }).companyId, '');
 });
 t('company summary: counts per master file and history are read, with no other fields', () => {
@@ -324,42 +327,72 @@ const BASE = 'https://p.example.com';
 const call = (srvr, scope, claims, spec) => Core.request(Object.assign({ base: BASE, token: mint(Object.assign({ scope }, claims)), fetch: srvr.fetch, now: () => 1, setTimeout: () => 0, clearTimeout: () => {}, sleep: () => Promise.resolve() }, spec));
 const xlsx = (id, headers, rows, name) => new File(['TEMPLATE:' + id + '\n' + headers.join(',') + '\n' + rows.map(r => r.join(',')).join('\n')], name || id + '.xlsx');
 const STAFF_H = ['Staff ID', 'Name', 'Email', 'Phone'];
-const createCompany = async (srvr, code) => { const r = await call(srvr, 'labs:company', { labsProjectCode: code }, { path: Core.API.company, method: 'POST', json: Core.buildCompanyPayload(goodForm(), code) }); return Core.companyResult(r); };
+const createCompany = async (srvr, code, over) => { const r = await call(srvr, 'labs:company', { labsProjectCode: code }, { path: Core.API.company, method: 'POST', json: Core.buildCompanyPayload(Object.assign(goodForm(), over || {}), code) }); return Core.companyResult(r); };
 const previewOf = async (s, cid, files) => { const form = new FormData(); files.forEach(f => form.append('files', f, f.name)); return Core.summarisePreview((await call(s, 'labs:import:preview', cid, { path: Core.API.preview, method: 'POST', form })).data); };
 const applyOf = (s, cid, pv, conf) => call(s, 'labs:import:apply', cid, { path: Core.API.apply, method: 'POST', json: Core.applyBody(pv, conf || {}) });
 const oneStaff = (rows) => [xlsx('staff', STAFF_H, rows || [['EMP002', 'Aisyah', 'a@x.test', '0123456789']], 'staff.xlsx')];
 
 t('flow: create company (201), repeat (200, same ID), and the server\'s own error text for 400, 403 and 409', async () => {
   Core.forgetAwake(); const s = newServer();
-  const first = await createCompany(s, 'PRJ-2026-001'); assert.strictEqual(first.created, true); assert.ok(first.companyId); assert.strictEqual(first.status, 'setup'); assert.strictEqual(first.invitation, 'recorded');
-  const again = await createCompany(s, 'PRJ-2026-001'); assert.strictEqual(again.repeat, true); assert.strictEqual(again.companyId, first.companyId);
+  const first = await createCompany(s, 'PRJ-2026-001'); assert.strictEqual(first.created, true); assert.ok(first.companyId); assert.strictEqual(first.status, 'setup'); assert.ok(first.access.link, 'first create returns the owner link');
+  const again = await createCompany(s, 'PRJ-2026-001'); assert.strictEqual(again.repeat, true); assert.strictEqual(again.companyId, first.companyId); assert.strictEqual(again.access.link, ''); assert.match(again.note, /already exists/);
   const post2 = (code, body) => call(s, 'labs:company', { labsProjectCode: code }, { path: Core.API.company, method: 'POST', json: body });
-  await assert.rejects(post2('PRJ-2026-002', Object.assign(Core.buildCompanyPayload(goodForm(), 'PRJ-2026-002'), { ownerEmail: 'nope' })), e => e.status === 400 && e.message === 'The owner email is not valid.');
+  await assert.rejects(post2('PRJ-2026-002', Object.assign(Core.buildCompanyPayload(goodForm(), 'PRJ-2026-002'), { ownerEmail: 'nope' })), e => e.status === 400 && /owner email/i.test(e.message));
   await assert.rejects(post2('PRJ-2026-002', Core.buildCompanyPayload(goodForm(), 'PRJ-2026-999')), e => e.status === 403 && /different Labs project/.test(e.message));
   await assert.rejects(post2('PRJ-2026-002', Object.assign(Core.buildCompanyPayload(goodForm(), 'PRJ-2026-002'), { loginCode: 'OTHER02' })), e => e.status === 409 && /registration number already exists/.test(e.message));
   await assert.rejects(call(s, 'labs:company', { companyId: first.companyId }, { path: Core.API.company, method: 'POST', json: Core.buildCompanyPayload(goodForm(), 'PRJ-2026-003') }), e => e.status === 403, 'a create token must not carry a companyId');
 });
 t('flow: the login code and owner name go to ProEase+; the one-time link comes back only on create, never on a repeat; a taken code is a 409', async () => {
   Core.forgetAwake(); const s = newServer(); const first = await createCompany(s, 'PRJ-2026-001');
-  assert.strictEqual(first.access.loginCode, 'KEDAI01'); assert.match(first.access.link, /^https:\/\/app\.example\.com\/activate\?t=/);
+  assert.strictEqual(first.access.loginCode, 'KEDAI01'); assert.match(first.access.link, /^https:\/\/app\.example\.com\/activate\?/); assert.ok(first.access.activationCode); assert.ok(first.access.username);
   const again = await createCompany(s, 'PRJ-2026-001'); assert.strictEqual(again.access.link, '', 'a repeat cannot show the link again'); assert.strictEqual(again.companyId, first.companyId);
   const taken = Object.assign(Core.buildCompanyPayload(goodForm(), 'PRJ-2026-002'), { registrationNumber: '555566667777' });
-  await assert.rejects(call(s, 'labs:company', { labsProjectCode: 'PRJ-2026-002' }, { path: Core.API.company, method: 'POST', json: taken }), e => e.status === 409 && /code is already taken/.test(e.message));
+  await assert.rejects(call(s, 'labs:company', { labsProjectCode: 'PRJ-2026-002' }, { path: Core.API.company, method: 'POST', json: taken }), e => e.status === 409 && /already in use/.test(e.message));
   await assert.rejects(call(s, 'labs:company', { labsProjectCode: 'PRJ-2026-002' }, { path: Core.API.company, method: 'POST', json: Object.assign({}, taken, { loginCode: 'KEDAI 02' }) }), e => e.status === 400 && /login code/.test(e.message));
 });
-t('flow: restore owner access gives a new one-time link and voids the old one; the reason is required', async () => {
+t('flow: restore owner access gives a new one-time link and voids the old one; reply parsed; 404 and 409 show the server text', async () => {
   Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001'), cid = { companyId: c.companyId };
-  const r = Core.ownerAccess((await call(s, 'labs:restoreOwner', cid, { path: Core.API.restoreOwner, method: 'POST', json: { reason: 'Owner lost the phone' } })).data);
-  assert.ok(r.link && r.link !== c.access.link); assert.strictEqual(r.loginCode, 'KEDAI01'); assert.ok(!s.mock.state.links.has(c.access.link), 'the old link is void'); assert.ok(s.mock.state.links.has(r.link));
-  await assert.rejects(call(s, 'labs:restoreOwner', cid, { path: Core.API.restoreOwner, method: 'POST', json: { reason: 'no' } }), e => e.status === 400);
-  await assert.rejects(call(s, 'labs:summary', cid, { path: Core.API.restoreOwner, method: 'POST', json: { reason: 'Owner lost the phone' } }), e => e.status === 403 && e.data.code === 'wrong_scope');
+  const r = Core.ownerAccess((await call(s, 'labs:restoreOwner', cid, { path: Core.API.restoreOwner, method: 'POST', json: {} })).data);
+  assert.ok(r.link && r.link !== c.access.link); assert.strictEqual(r.loginCode, 'KEDAI01'); assert.ok(r.username); assert.ok(r.activationCode); assert.ok(!s.mock.state.links.has(c.access.link), 'the old link is void'); assert.ok(s.mock.state.links.has(r.link));
+  const raw = (await call(s, 'labs:restoreOwner', cid, { path: Core.API.restoreOwner, method: 'POST', json: { staffId: c.ownerStaffId || s.mock.state.companies[c.companyId].ownerStaffId } })).data;
+  assert.deepStrictEqual(Object.keys(raw).sort(), ['companyId', 'loginCode', 'ownerActivation', 'ownerStaffId', 'ownerUsername']);
+  await assert.rejects(call(s, 'labs:restoreOwner', cid, { path: Core.API.restoreOwner, method: 'POST', json: { staffId: 'NOPE' } }), e => e.status === 404 && /No owner account/.test(e.message));
+  s.mock.state.companies[c.companyId].noOwner = true;
+  await assert.rejects(call(s, 'labs:restoreOwner', cid, { path: Core.API.restoreOwner, method: 'POST', json: {} }), e => e.status === 404);
+  s.mock.state.companies[c.companyId].noOwner = false; const co = s.mock.state.companies[c.companyId]; co.ownerStatus = 'disabled'; co.seatsUsed = co.seatLimit;
+  await assert.rejects(call(s, 'labs:restoreOwner', cid, { path: Core.API.restoreOwner, method: 'POST', json: {} }), e => e.status === 409 && /seats are used/.test(e.message) && /seats are used/.test(Core.friendly ? Core.friendly(e) : e.message));
+  await assert.rejects(call(s, 'labs:summary', cid, { path: Core.API.restoreOwner, method: 'POST', json: {} }), e => e.status === 403 && e.data.code === 'wrong_scope');
 });
-t('flow: the staff preview carries seats (allowed, used, adds, over by)', async () => {
-  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001'), cid = { companyId: c.companyId };
+t('flow: the staff preview carries seats {allowed, used, adds, over}; over blocks Apply with a clear reason', async () => {
+  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001', { seatLimit: '3' }), cid = { companyId: c.companyId };
   const rows = [['EMP002', 'A', 'a@x.test', '0123456789'], ['EMP003', 'B', 'b@x.test', '0123456789']];
-  let pv = await previewOf(s, cid, oneStaff(rows)); assert.deepStrictEqual(JSON.parse(JSON.stringify(pv.seats)), { allowed: 3, used: 0, adds: 2, overBy: 0 }); await applyOf(s, cid, pv);
-  pv = await previewOf(s, cid, oneStaff([['EMP004', 'C', 'c@x.test', '0123456789'], ['EMP005', 'D', 'd@x.test', '0123456789']])); assert.deepStrictEqual(JSON.parse(JSON.stringify(pv.seats)), { allowed: 3, used: 2, adds: 2, overBy: 1 });
+  let pv = await previewOf(s, cid, oneStaff(rows)); assert.deepStrictEqual(JSON.parse(JSON.stringify(pv.seats)), { allowed: 3, used: 1, adds: 2, over: 0 }); assert.strictEqual(pv.canApply, true); await applyOf(s, cid, pv);
+  pv = await previewOf(s, cid, oneStaff([['EMP004', 'C', 'c@x.test', '0123456789'], ['EMP005', 'D', 'd@x.test', '0123456789']]));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(pv.seats)), { allowed: 3, used: 3, adds: 2, over: 2 });
+  assert.strictEqual(pv.canApply, false, 'seat excess comes back as file errors'); assert.ok(pv.files[0].fileErrors.some(e => /Seats: allowed 3/.test(e)));
+  const gate = Core.applyGate(pv, { overwrite: true, warnings: true }); assert.strictEqual(gate.canApply, false); assert.match(gate.reasons.join(' '), /Not enough seats/);
+  await assert.rejects(applyOf(s, cid, pv), e => e.status === 422);
   const none = await previewOf(s, cid, [xlsx('products', ['SKU', 'Name', 'Price'], [['S1', 'x', '1']], 'p.xlsx')]); assert.strictEqual(none.seats, null);
+});
+t('flow: Push plan to customer: entitlements body is validated here, sent to ProEase+, the reply is read; seats in use above the new allowance is refused', async () => {
+  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001', { seatLimit: '5' }), cid = { companyId: c.companyId };
+  assert.strictEqual(Core.API.entitlements, '/api/labs/company/entitlements');
+  const bad = (f) => Core.entitlementsBody(f).problems.join(' ');
+  assert.match(bad({ tier: 'huge' }), /tier/i); assert.match(bad({ seatLimit: '0' }), /seat/i); assert.match(bad({ plan: 'both', modules: ['erp'] }), /module|plan/i); assert.match(bad({}), /./, 'nothing to send is a problem');
+  const ok = Core.entitlementsBody({ tier: 'small', seatLimit: '8', extraSeats: '1', branchLimit: '2', plan: 'both', modules: ['erp', 'hrm'] }); assert.deepStrictEqual(ok.problems, []);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ok.body)), { tier: 'small', seatLimit: 8, extraSeats: 1, branchLimit: 2, plan: 'both', modules: ['erp', 'hrm'] });
+  const res = (await call(s, 'labs:entitlements', cid, { path: Core.API.entitlements, method: 'POST', json: ok.body })).data;
+  const e = Core.entitlementsResult({ data: res }).entitlements; assert.strictEqual(e.seatsAllowed, 9); assert.strictEqual(e.plan, 'both'); assert.strictEqual(e.tier, 'small');
+  assert.strictEqual(Core.seatsLine(e), '1 of 9 seats used');
+  assert.strictEqual(Core.summariseCompany((await call(s, 'labs:summary', cid, { path: Core.API.summary })).data).entitlements.seatsAllowed, 9, 'summary reads the same numbers');
+  await applyOf(s, cid, await previewOf(s, cid, oneStaff([['EMP002', 'A', 'a@x.test', '0123456789'], ['EMP003', 'B', 'b@x.test', '0123456789']])));
+  await assert.rejects(call(s, 'labs:entitlements', cid, { path: Core.API.entitlements, method: 'POST', json: { seatLimit: 1, extraSeats: 0 } }), x => x.status >= 400 && x.status < 500 && /seat/i.test(x.message));
+  await assert.rejects(call(s, 'labs:summary', cid, { path: Core.API.entitlements, method: 'POST', json: ok.body }), x => x.status === 403 && x.data.code === 'wrong_scope');
+});
+t('flow: summary has the login code at the top level and seats under entitlements', async () => {
+  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001', { seatLimit: '4' }), cid = { companyId: c.companyId };
+  const raw = (await call(s, 'labs:summary', cid, { path: Core.API.summary })).data; assert.strictEqual(raw.loginCode, 'KEDAI01'); assert.ok(raw.entitlements && raw.entitlements.seatsAllowed === 4);
+  const sm = Core.summariseCompany(raw); assert.strictEqual(sm.loginCode, 'KEDAI01'); assert.strictEqual(Core.seatsLine(sm.entitlements), '1 of 4 seats used');
 });
 t('flow: a token works once; a wrong signature, wrong scope, expired token and a weak server secret are refused with the server\'s codes', async () => {
   Core.forgetAwake(); const s = newServer(); const tok = mint({ scope: 'labs:templates', labsProjectCode: 'PRJ-2026-001' });

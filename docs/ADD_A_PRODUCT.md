@@ -75,7 +75,7 @@ The server needs (generic-signed shape; ProEase+ is the reference):
 - [ ] Routes, each requiring its scope, only for the operations you want to offer:
   - `POST /api/labs/company` (`labs:company`) → create account; repeat create returns the same account, not a second one
   - `GET /api/labs/templates` (`labs:templates`), `POST /api/labs/import/preview`, `POST /api/labs/import/apply`, `POST /api/labs/import/report` → import
-  - `POST /api/labs/entitlements` (`labs:entitlements`) body `{plan, seats?, entitlements[]}` → set plan
+  - `POST /api/labs/company/entitlements` (`labs:entitlements`) body `{tier, seatLimit, extraSeats, branchLimit, plan, modules}` → reply `{companyId, entitlements}`
   - `POST /api/labs/company/status` (`labs:status`) → ready / setup + stage text
   - `GET /api/labs/company/summary` (`labs:summary`) → counts and status
 - [ ] CORS allows the Labs admin origin only. Never log tokens, secrets, file contents or one-time links.

@@ -48,14 +48,13 @@ var REG_ = {
  *   signed-direct  the browser calls the product with a short token minted here (see Setup.gs)
  *   server-bridge  Labs calls the product from the script (BijakLearn); it keeps its own admin tab
  *   none           nothing to call: quoting, invoicing and tracking still work
- * The ProEase+ entry is the original integration, unchanged. generic-signed uses the same token pattern and routes
- * plus one extra operation (setEntitlements).
+ * The ProEase+ entry follows ProEase_Plus docs/GO_LIVE.md (foundation ce757b4). generic-signed uses the same token pattern and routes.
  */
 var REG_CONNECTOR_DEFS_ = {
   'none': { id: 'none', label: 'None (quote, invoice and track only)', mode: 'none', caps: [], routes: {}, ownTab: '' },
   'proease-plus': {
     id: 'proease-plus', label: 'ProEase+', mode: 'signed-direct', secretProp: 'LABS_SIGNING_SECRET', legacySecret: true,
-    caps: ['create_account', 'import_data', 'set_status', 'summary'],
+    caps: ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary'],
     routes: {
       createAccount: { scope: 'labs:company', method: 'POST', path: '/api/labs/company' },
       restoreOwner: { scope: 'labs:restoreOwner', method: 'POST', path: '/api/labs/company/restore-owner' },
@@ -63,6 +62,7 @@ var REG_CONNECTOR_DEFS_ = {
       importPreview: { scope: 'labs:import:preview', method: 'POST', path: '/api/labs/import/preview' },
       importApply: { scope: 'labs:import:apply', method: 'POST', path: '/api/labs/import/apply' },
       importReport: { scope: 'labs:import:report', method: 'POST', path: '/api/labs/import/report' },
+      setEntitlements: { scope: 'labs:entitlements', method: 'POST', path: '/api/labs/company/entitlements' },
       setStatus: { scope: 'labs:status', method: 'POST', path: '/api/labs/company/status' },
       summary: { scope: 'labs:summary', method: 'GET', path: '/api/labs/company/summary' }
     }, ownTab: ''
@@ -77,7 +77,7 @@ var REG_CONNECTOR_DEFS_ = {
       importPreview: { scope: 'labs:import:preview', method: 'POST', path: '/api/labs/import/preview' },
       importApply: { scope: 'labs:import:apply', method: 'POST', path: '/api/labs/import/apply' },
       importReport: { scope: 'labs:import:report', method: 'POST', path: '/api/labs/import/report' },
-      setEntitlements: { scope: 'labs:entitlements', method: 'POST', path: '/api/labs/entitlements' },
+      setEntitlements: { scope: 'labs:entitlements', method: 'POST', path: '/api/labs/company/entitlements' },
       setStatus: { scope: 'labs:status', method: 'POST', path: '/api/labs/company/status' },
       summary: { scope: 'labs:summary', method: 'GET', path: '/api/labs/company/summary' }
     }, ownTab: ''

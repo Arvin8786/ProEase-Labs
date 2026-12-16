@@ -61,7 +61,7 @@ let pass = 0; const t = (name, fn) => { try { fn(); pass++; console.log('ok  ' +
 /* --- ProEase+ side: an independent verifier for the documented token contract --- */
 const SECRET = crypto.randomBytes(32).toString('hex');
 const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:restoreOwner'];
+const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner'];
 const usedNonces = new Set();
 /** Mirrors verifyLabsToken in server/labs/token.ts: "<payload>.<signature>", HMAC over the payload text exactly as sent. */
 function verify(token, secret, expectScope, nowMs, opts) {
@@ -509,10 +509,10 @@ t('the ready tokens are not interchangeable: a marker for ready cannot confirm s
 const LINK = 'https://app.example.com/activate?t=SENTINEL-ONE-TIME-LINK-abcdef';
 t('company done never stores the one-time link, the login code or a password, even if they are sent along', () => {
   const before = sheetText();
-  const r = adm('adminSetupCompanyDone', { projectId: P2.Project_ID, companyId: 'cmp_existing', activationLink: LINK, loginCode: 'SENTINELCODE', password: 'SENTINEL-pw-1234', ownerEmail: 'o@x.test' });
+  const r = adm('adminSetupCompanyDone', { projectId: P2.Project_ID, companyId: 'cmp_existing', activationLink: LINK, ownerActivation: { code: 'SENTINELACT', url: LINK }, ownerUsername: 'SENTINELUSER', loginCode: 'SENTINELCODE', password: 'SENTINEL-pw-1234', ownerEmail: 'o@x.test' });
   assert.ok(r.ok === false || r.ok === true); // already linked in an earlier test: refused, and still nothing stored
   const after = sheetText() + logs.join('\n');
-  for (const bad of [LINK, 'SENTINEL-ONE-TIME-LINK', 'SENTINELCODE', 'SENTINEL-pw-1234']) assert.ok(!after.includes(bad), bad);
+  for (const bad of [LINK, 'SENTINEL-ONE-TIME-LINK', 'SENTINELCODE', 'SENTINELACT', 'SENTINELUSER', 'SENTINEL-pw-1234']) assert.ok(!after.includes(bad), bad);
   assert.ok(!before.includes('SENTINEL-ONE-TIME'));
 });
 t('restore owner access: owner only, needs a company and a typed reason with no link or password in it', () => {
@@ -529,11 +529,11 @@ t('restore owner access: logging needs the signed request, logs who and why, nev
   const p = P1.Project_ID; cacheStore.forEach((v, k) => { if (k.indexOf('setup_pending_') === 0) cacheStore.delete(k); });
   assert.match(adm('adminSetupRestoreDone', { projectId: p, reason: 'Invented reason' }).message, /no restore of owner access was started/i);
   assert.ok(tokenFor(p, 'labs:restoreOwner', { reason: '  Owner   lost the phone ' }).ok);
-  const r = adm('adminSetupRestoreDone', { projectId: p, reason: 'A different reason', activationLink: LINK, loginCode: 'SENTINELCODE', password: 'SENTINEL-pw-1234' }); assert.ok(r.ok, JSON.stringify(r));
+  const r = adm('adminSetupRestoreDone', { projectId: p, reason: 'A different reason', activationLink: LINK, ownerActivation: { code: 'SENTINELACT', url: LINK }, ownerUsername: 'SENTINELUSER', loginCode: 'SENTINELCODE', password: 'SENTINEL-pw-1234' }); assert.ok(r.ok, JSON.stringify(r));
   const last = JSON.parse(projectRow(p).Setup_Timeline_JSON).pop();
   assert.strictEqual(last.what, 'Owner access restored. Reason: Owner lost the phone', 'the reason is the one that was signed, tidied'); assert.strictEqual(last.who, 'Owner'); assert.ok(Date.parse(last.at));
   const all = sheetText() + logs.join('\n') + JSON.stringify(r);
-  for (const bad of [LINK, 'SENTINEL-ONE-TIME', 'SENTINELCODE', 'SENTINEL-pw', 'A different reason']) assert.ok(!all.includes(bad), bad);
+  for (const bad of [LINK, 'SENTINEL-ONE-TIME', 'SENTINELCODE', 'SENTINELACT', 'SENTINELUSER', 'SENTINEL-pw', 'A different reason']) assert.ok(!all.includes(bad), bad);
   assert.match(adm('adminSetupRestoreDone', { projectId: p }).message, /no restore of owner access was started/i, 'single use');
 });
 

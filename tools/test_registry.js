@@ -128,8 +128,8 @@ t('the public site feed never carries the registry (connector address, notes)', 
 /* ================= registry rules ================= */
 t('capabilities: registry list within the connector\'s own list; blank means everything the connector supports', () => {
   const caps = p => Array.from(run('(function(p){return regCaps_(p)})')(p));
-  assert.deepStrictEqual(caps({ connector: 'proease-plus', capabilities: [] }), ['create_account', 'import_data', 'set_status', 'summary']);
-  assert.deepStrictEqual(caps({ connector: 'proease-plus', capabilities: ['summary', 'set_entitlements'] }), ['summary'], 'ProEase+ has no entitlements operation');
+  assert.deepStrictEqual(caps({ connector: 'proease-plus', capabilities: [] }), ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary']);
+  assert.deepStrictEqual(caps({ connector: 'proease-plus', capabilities: ['summary', 'set_entitlements', 'fly'] }), ['set_entitlements', 'summary'], 'a registry list is cut to what the connector supports');
   assert.deepStrictEqual(caps({ connector: 'generic-signed', capabilities: [] }), ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary']);
   assert.deepStrictEqual(caps({ connector: 'none', capabilities: ['summary'] }), []);
   assert.deepStrictEqual(caps({ connector: 'bijaklearn', capabilities: [] }), []);
@@ -244,9 +244,9 @@ t('ProEase+ signing: the original single secret still works, tokens keep their f
   const [pl, sig] = r.token.split('.'); const c = JSON.parse(Buffer.from(pl, 'base64url').toString());
   assert.strictEqual(c.scope, 'labs:templates'); assert.strictEqual(c.labsProjectCode, PLUS.Project_Code); assert.strictEqual(r.baseUrl, 'https://proease-plus.example.com');
   assert.strictEqual(sig, crypto.createHmac('sha256', SECRET_PLUS).update(pl).digest('base64url'));
-  assert.strictEqual(admin('adminSetupToken', { projectId: PLUS.Project_ID, scope: 'labs:entitlements' }).ok, false, 'ProEase+ has no entitlements operation');
-  // The original seven are unchanged and in the same order (a later change may append, e.g. labs:restoreOwner); the generic-only scope is not among them.
-  const scopes = Array.from(run('SETUP_.SCOPES')); assert.deepStrictEqual(scopes.slice(0, 7), ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary']); assert.ok(!scopes.includes('labs:entitlements'));
+  const ent = admin('adminSetupToken', { projectId: PLUS.Project_ID, scope: 'labs:entitlements' }); assert.ok(!ent.ok && !/does not support|unknown/i.test(ent.message), 'the scope is known and supported; it only needs the company first: ' + ent.message);
+  // The original seven are unchanged and in the same order (a later change may append, e.g. labs:entitlements, labs:restoreOwner).
+  const scopes = Array.from(run('SETUP_.SCOPES')); assert.deepStrictEqual(scopes.slice(0, 7), ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary']); assert.ok(scopes.includes('labs:entitlements') && scopes.includes('labs:restoreOwner'));
 });
 t('a per-product secret property is used first; the original one is only a fall-back for the ProEase+ connector', () => {
   assert.strictEqual(run('regSecretProp_')('proease-plus'), 'LABS_SIGNING_SECRET__PROEASE_PLUS');
@@ -277,21 +277,20 @@ t('menu: the per-product secret goes to Script Properties only, is never shown b
   assert.ok(/ProEase\+ \(proease-plus\)/.test(last));
 });
 t('generic-signed: company, entitlements and status tokens verify against the product\'s own secret, and the mock accepts them', async () => {
-  const mock = mockFactory.create({ secret: SECRET_GEN, generic: true });
+  const mock = mockFactory.create({ secret: SECRET_GEN });
   const call = async (scope, method, path, json, extra) => {
     const r = admin('adminSetupToken', Object.assign({ projectId: GEN.Project_ID, scope }, extra || {})); if (!r.ok) throw new Error(r.message);
     assert.strictEqual(r.baseUrl, 'https://sample-saas.example.com');
     return mock.handle({ method, path, query: {}, headers: { Authorization: 'Bearer ' + r.token }, json });
   };
-  const created = await call('labs:company', 'POST', '/api/labs/company', { labsProjectCode: GEN.Project_Code, businessName: 'Gen Co', country: 'MY', registrationNumber: '202001012345', ownerEmail: 'o@gen.test', ownerName: 'Owner', loginCode: 'GEN1', industryPreset: 'cafe', sizeTier: 'small', plan: 'erp' });
+  const created = await call('labs:company', 'POST', '/api/labs/company', { labsProjectCode: GEN.Project_Code, businessName: 'Gen Co', country: 'MY', registrationNumber: '202001012345', ownerEmail: 'o@gen.test', ownerName: 'Owner', loginCode: 'GEN01', industryPreset: 'cafe', sizeTier: 'small', plan: 'erp', seatLimit: 5 });
   assert.ok(created.status === 200 || created.status === 201, JSON.stringify(created.body));
   assert.ok(admin('adminSetupCompanyDone', { projectId: GEN.Project_ID, companyId: created.body.companyId, created: true }).ok);
-  const ent = await call('labs:entitlements', 'POST', '/api/labs/entitlements', { plan: 'tier1', entitlements: ['pos', 'reports'] });
-  assert.strictEqual(ent.status, 200, JSON.stringify(ent.body)); assert.strictEqual(ent.body.plan, 'tier1');
-  // ProEase+'s mock (the real server) does not know the scope
+  const ent = await call('labs:entitlements', 'POST', '/api/labs/company/entitlements', { plan: 'both', modules: ['erp', 'hrm'], seatLimit: 7 });
+  assert.strictEqual(ent.status, 200, JSON.stringify(ent.body)); assert.strictEqual(ent.body.entitlements.plan, 'both'); assert.strictEqual(ent.body.entitlements.seatsAllowed, 7);
   const plusMock = mockFactory.create({ secret: SECRET_GEN });
   const r2 = admin('adminSetupToken', { projectId: GEN.Project_ID, scope: 'labs:entitlements' });
-  assert.strictEqual((await plusMock.handle({ method: 'POST', path: '/api/labs/entitlements', query: {}, headers: { Authorization: 'Bearer ' + r2.token }, json: { plan: 'tier1', entitlements: [] } })).status === 200, false);
+  assert.strictEqual((await plusMock.handle({ method: 'POST', path: '/api/labs/company/entitlements', query: {}, headers: { Authorization: 'Bearer ' + r2.token }, json: { seatLimit: 3 } })).status, 404, 'a mock with no such company refuses (the token is valid for another company)');
   // the ProEase+ secret does not open the generic product
   const wrong = mockFactory.create({ secret: SECRET_PLUS, generic: true });
   assert.strictEqual((await wrong.handle({ method: 'GET', path: '/api/labs/company/summary', query: {}, headers: { Authorization: 'Bearer ' + r2.token } })).status, 401);

@@ -9,14 +9,16 @@
 
    PROEASE+ ROUTES (server/labs/routes.ts in the ProEase_Plus repo; relative to the server address). Every call carries a fresh
    token:  Authorization: Bearer <payload>.<signature>  (see apps-script/Setup.gs for the format).
-     POST /api/labs/company                 labs:company          body: see buildCompanyPayload   -> 201 / 200 { companyId, created, status, ownerStaffId, invitation }
+     POST /api/labs/company                 labs:company          body: see buildCompanyPayload   -> 201 { companyId, created, status, ownerStaffId, loginCode, ownerUsername, ownerActivation:{code,expiresAt?,url} }
+                                                                 repeat create -> 200 { companyId, created:false, status, ownerStaffId, note } and NO link
      GET  /api/labs/templates?include=files labs:templates        -> { country, templates:[{ id, label, description, schemaVersion, keyHeader, columns, fileName, fileBase64 }] }
      GET  /api/labs/templates?id=<id>       labs:templates        -> the .xlsx
      POST /api/labs/import/preview          labs:import:preview   multipart, one or more .xlsx -> { previewId, totals, files:[...], needsConfirm, canApply, unreadableFiles }
      POST /api/labs/import/apply            labs:import:apply     JSON { previewId, confirm, allOrNothing }  (never the files again)
      GET  /api/labs/import/report?id=&template=  labs:import:report -> the row-level problem list (.xlsx)
      POST /api/labs/company/status          labs:status           JSON { status?, stage?, expectedDate?, contactLine? }
-     POST /api/labs/company/restore-owner   labs:restoreOwner     JSON { reason }  -> { activationLink, loginCode? }  (ASSUMED shape: not in ProEase+ docs yet)
+     POST /api/labs/company/restore-owner   labs:restoreOwner     JSON { staffId? } (the typed reason stays in Labs only) -> { companyId, ownerStaffId, loginCode, ownerUsername, ownerActivation:{code,url} }; 404 no owner; 409 no free seat
+     POST /api/labs/company/entitlements    labs:entitlements     JSON any of { tier, seatLimit, extraSeats, branchLimit, plan, modules } -> { companyId, entitlements:{ tier, plan, modules, branchLimit, seatLimit, extraSeats, seatsUsed, seatsAllowed } }
      GET  /api/labs/company/summary         labs:summary          -> { counts:{<templateId>:n}, history:[...], status, stage, ... }
    Errors are { error: "plain text", code? }. That text is shown as it is for 400, 403, 409 and 422. */
 (function (root) {
@@ -30,6 +32,7 @@
     preview: '/api/labs/import/preview',
     apply: '/api/labs/import/apply',
     report: '/api/labs/import/report',
+    entitlements: '/api/labs/company/entitlements',
     restoreOwner: '/api/labs/company/restore-owner'
   };
   // Ids and labels exactly as ProEase+ knows them (src/core/presets and sizeTiers).
@@ -168,12 +171,12 @@
   }
 
   function firstSeats(files) { var f = (Array.isArray(files) ? files : []).filter(function (x) { return x && x.seats; })[0]; return f && f.seats; }
-  /** Staff seat details from a preview: { allowed, used, adds, overBy }. null when ProEase+ sent none. ASSUMED field names. */
+  /** Staff seat details from a preview: { allowed, used, adds, over } (ProEase+ field names). allowed is null when the plan has no limit. */
   function readSeats(v) {
     if (!v || typeof v !== 'object') return null;
-    var allowed = num(v.allowed), used = num(v.used), adds = num(v.adds != null ? v.adds : v.add);
-    var over = v.overBy != null ? num(v.overBy) : v.over != null ? num(v.over) : Math.max(0, used + adds - allowed);
-    return { allowed: allowed, used: used, adds: adds, overBy: over };
+    var allowed = v.allowed == null ? null : num(v.allowed), used = num(v.used), adds = num(v.adds);
+    var over = v.over != null ? num(v.over) : (allowed === null ? 0 : Math.max(0, used + adds - allowed));
+    return { allowed: allowed, used: used, adds: adds, over: over };
   }
 
   /** What Labs records about a preview: counts only, per template. Never file names, rows or messages. */
@@ -192,6 +195,8 @@
     conf = conf || {};
     var out = { canApply: false, reasons: [], needsWarningConfirm: false, needsOverwriteConfirm: false };
     if (!summary || !summary.previewId) { out.reasons.push('Preview the files first.'); return out; }
+    // Seat excess also arrives as a file error (so counts.errors is above 0); this makes the reason explicit and cannot be skipped.
+    if (summary.seats && summary.seats.over > 0) out.reasons.push('Not enough seats: this import adds ' + summary.seats.adds + ' people and is ' + summary.seats.over + ' over the ' + summary.seats.allowed + ' allowed. Raise the seats (Push plan to customer) or send fewer people.');
     if (summary.counts.errors > 0) out.reasons.push('Fix the ' + summary.counts.errors + ' problem(s) in the files and preview them again.');
     else if (!summary.canApply || summary.counts.add + summary.counts.overwrite < 1) out.reasons.push('There is nothing to save in these files.');
     if (summary.counts.warnings > 0) { out.needsWarningConfirm = true; if (conf.warnings !== true) out.reasons.push('Confirm that you have read the ' + summary.counts.warnings + ' warning(s).'); }
@@ -247,9 +252,53 @@
     Object.keys(raw.counts && typeof raw.counts === 'object' ? raw.counts : {}).forEach(function (k) { counts[k] = num(raw.counts[k]); });
     return {
       status: text(raw.status), stage: text(raw.stage), expectedDate: text(raw.expectedDate), contactLine: text(raw.contactLine),
+      loginCode: text(raw.loginCode), entitlements: readEntitlements(raw.entitlements),
       counts: counts,
       history: (Array.isArray(raw.history) ? raw.history : []).slice(0, 50).map(function (h) { return { templateId: text(h && h.templateId), label: text(h && h.label), status: text(h && h.status), at: text(h && h.at), written: num(h && h.written), added: num(h && h.added), overwritten: num(h && h.overwritten), errorRows: num(h && h.errorRows) }; })
     };
+  }
+
+  /** { tier, plan, modules[], branchLimit, seatLimit, extraSeats, seatsUsed, seatsAllowed } or null. seatsAllowed null = no limit. */
+  function readEntitlements(e) {
+    if (!e || typeof e !== 'object') return null;
+    var n = function (v) { return v == null || v === '' ? null : num(v); };
+    return { tier: text(e.tier), plan: text(e.plan), modules: Array.isArray(e.modules) ? e.modules.map(text).filter(Boolean) : [], branchLimit: n(e.branchLimit), seatLimit: n(e.seatLimit), extraSeats: n(e.extraSeats), seatsUsed: num(e.seatsUsed), seatsAllowed: n(e.seatsAllowed) };
+  }
+  /** "3 of 5 seats used" for the setup panel; '' when nothing is known. */
+  function seatsLine(e) {
+    if (!e) return '';
+    return e.seatsUsed + ' of ' + (e.seatsAllowed === null ? 'unlimited' : e.seatsAllowed) + ' seats used';
+  }
+  var MODULES = ['erp', 'hrm'];
+  /**
+   * Body of POST /api/labs/company/entitlements from a form-like object. Only fields that were filled are sent.
+   * Returns { body, problems[] }. The server checks again and its own words are shown.
+   */
+  function entitlementsBody(f) {
+    f = f || {}; var b = {}, p = [];
+    function whole(key, label, min, max) {
+      var raw = f[key]; if (raw == null || String(raw).trim() === '') return;
+      var n = toInt(raw);
+      if (n === null || n < min || n > max || String(n) !== String(raw).trim().replace(/\.0+$/, '')) p.push(label + ' is a whole number from ' + min + ' to ' + max + '.'); else b[key] = n;
+    }
+    if (text(f.tier)) { if (ids(SIZE_TIERS).indexOf(text(f.tier)) === -1) p.push('The tier is starter, small, growing or chain.'); else b.tier = text(f.tier); }
+    whole('seatLimit', 'Seat limit', 1, 100000); whole('extraSeats', 'Extra seats', 0, 100000); whole('branchLimit', 'Branch limit', 0, 200);
+    if (text(f.plan)) { if (ids(PLANS).indexOf(text(f.plan)) === -1) p.push('The plan is erp, hrm or both.'); else b.plan = text(f.plan); }
+    if (f.modules != null && !(Array.isArray(f.modules) && !f.modules.length)) {
+      var m = Array.isArray(f.modules) ? f.modules.map(text) : [];
+      if (!m.length || m.some(function (x) { return MODULES.indexOf(x) === -1; })) p.push('Modules is a list of erp and/or hrm.'); else b.modules = m;
+    }
+    if (!p.length && !Object.keys(b).length) p.push('Fill in at least one of tier, seat limit, extra seats, branch limit, plan or modules.');
+    if (!p.length && b.plan && b.modules) {
+      var want = b.plan === 'both' ? ['erp', 'hrm'] : [b.plan], got = b.modules.slice().sort();
+      if (want.join() !== got.join()) p.push('The plan and the modules do not match.');
+    }
+    return { body: b, problems: p };
+  }
+  /** The answer of the entitlements call, tidied (or null when it has no entitlements). */
+  function entitlementsResult(res) {
+    var d = res && res.data && typeof res.data === 'object' ? res.data : {};
+    return { companyId: text(d.companyId), entitlements: readEntitlements(d.entitlements) };
   }
 
   /* ------------------------------ company form ------------------------------ */
@@ -276,6 +325,7 @@
     return {
       businessName: text(answers.q_business_name || quote.Customer_Company || project.Project_Name),
       loginCode: '',
+      seatLimit: '', extraSeats: '',
       registrationNumber: text(answers.q_reg_no),
       country: country,
       industryPreset: preset,
@@ -291,12 +341,18 @@
   /** The body of POST /api/labs/company: exactly these fields. labsProjectCode must equal the PRJ code in the token. */
   function buildCompanyPayload(f, projectCode) {
     var addOns = (Array.isArray(f.industryAddOns) ? f.industryAddOns : []).map(text).filter(Boolean);
-    return {
-      businessName: text(f.businessName), loginCode: text(f.loginCode).toUpperCase(), registrationNumber: text(f.registrationNumber), country: text(f.country),
+    var out = {
+      businessName: text(f.businessName), registrationNumber: text(f.registrationNumber), country: text(f.country),
       industryPreset: text(f.industryPreset), industryAddOns: addOns, sizeTier: text(f.sizeTier), plan: text(f.plan),
       plannedBranches: toInt(f.plannedBranches),
       ownerName: text(f.ownerName), ownerEmail: text(f.ownerEmail).toLowerCase(), labsProjectCode: text(projectCode)
     };
+    // Optional: left out when blank. ProEase+ makes a login code when none is sent, and gives one seat when no seat limit is sent.
+    var code = text(f.loginCode).toUpperCase(); if (code) out.loginCode = code;
+    var seats = toInt(f.seatLimit), extra = toInt(f.extraSeats);
+    if (text(f.seatLimit) !== '') out.seatLimit = seats === null ? text(f.seatLimit) : seats;
+    if (text(f.extraSeats) !== '') out.extraSeats = extra === null ? text(f.extraSeats) : extra;
+    return out;
   }
   function ids(list_) { return list_.map(function (x) { return x.id; }); }
   /** Checks before sending, the same rules the server applies (it still has the last word and its text is shown). */
@@ -314,25 +370,27 @@
     if (d.plannedBranches === null || d.plannedBranches < 0 || d.plannedBranches > 200) p.push('Planned branches is a whole number from 0 to 200.');
     if (loginCodeProblem(d.loginCode)) p.push(loginCodeProblem(d.loginCode));
     if (!d.ownerName) p.push('Owner name is required.');
-    if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(d.ownerEmail)) p.push('A valid owner email is required (the invitation goes there).');
+    if (d.ownerEmail && !/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(d.ownerEmail)) p.push('The owner email is not valid (it is optional and only a contact detail).');
+    if (d.seatLimit !== undefined && (typeof d.seatLimit !== 'number' || d.seatLimit < 1 || d.seatLimit > 100000)) p.push('Seats included is a whole number of at least 1 (the owner uses one).');
+    if (d.extraSeats !== undefined && (typeof d.extraSeats !== 'number' || d.extraSeats < 0 || d.extraSeats > 100000)) p.push('Extra seats is a whole number from 0.');
     return p;
   }
   var LEGAL = /\b(sdn\.?|bhd\.?|berhad|pte\.?|ltd\.?|limited|enterprise|enterprises|trading|plt|llp|co\.?|company|and|dan)\b/gi;
   /**
-   * A login code to start from, taken from the business name: capital letters and numbers only, 4 to 12 characters.
-   * "Kedai Aisyah Sdn Bhd" gives KEDAIAISYAH. It is only a suggestion; the owner edits it, and ProEase+ decides whether it is free.
+   * A login code to start from, taken from the business name: capital letters and numbers only, 4 to 10 characters.
+   * "Kedai Aisyah Sdn Bhd" gives KEDAIAISYA. It is only a suggestion; the owner edits or clears it (ProEase+ makes one when it is blank), and ProEase+ decides whether it is free.
    */
   function suggestLoginCode(name) {
     var base = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(LEGAL, ' ').replace(/[^A-Za-z0-9 ]+/g, ' ').trim().toUpperCase();
     var words = base.split(/\s+/).filter(Boolean), code = words.join('');
-    code = code.slice(0, 12);
-    return code.length >= 3 ? code : '';
+    code = code.slice(0, 10);
+    return code.length >= 4 ? code : '';
   }
-  /** '' when fine. Letters and numbers only, 3 to 20 characters. Whether it is already taken is for ProEase+ to say (409). */
+  /** '' when fine. Optional (blank: ProEase+ makes one). Otherwise 4 to 10 letters and numbers. Whether it is taken is for ProEase+ to say (409). */
   function loginCodeProblem(code) {
     var c = String(code == null ? '' : code).trim();
-    if (!c) return 'Choose a company login code (letters and numbers).';
-    if (!/^[A-Za-z0-9]{3,20}$/.test(c)) return 'The company login code is 3 to 20 letters and numbers, with no spaces or symbols.';
+    if (!c) return '';
+    if (!/^[A-Za-z0-9]{4,10}$/.test(c)) return 'The company login code is 4 to 10 letters and numbers, with no spaces or symbols (or leave it empty and ProEase+ makes one).';
     return '';
   }
   /** Accepts only a secure link. Anything else is dropped rather than shown as something to click. */
@@ -342,15 +400,15 @@
   }
   /** The one-time owner details from a create or restore answer. Held in memory by the page; never stored. */
   function ownerAccess(data) {
-    var d = data && typeof data === 'object' ? data : {};
-    return { link: safeLink(d.activationLink), loginCode: text(d.loginCode) };
+    var d = data && typeof data === 'object' ? data : {}, a = d.ownerActivation && typeof d.ownerActivation === 'object' ? d.ownerActivation : {};
+    return { link: safeLink(a.url), activationCode: text(a.code), expiresAt: text(a.expiresAt), loginCode: text(d.loginCode), username: text(d.ownerUsername) };
   }
 
-  /** 201 (created) or 200 (this project's company already existed) are both success; the company ID is the same. */
+  /** 201 (created, with the one-time owner details) or 200 (already existed: a note and NO owner details) are both success; the company ID is the same. */
   function companyResult(res) {
     var d = res && res.data && typeof res.data === 'object' ? res.data : {};
     var id = text(d.companyId);
-    return { access: ownerAccess(d), companyId: id, created: d.created === true || res.status === 201, repeat: res.status === 200 && d.created !== true, status: text(d.status), ownerStaffId: text(d.ownerStaffId), invitation: text(d.invitation) };
+    return { access: ownerAccess(d), companyId: id, created: d.created === true || res.status === 201, repeat: res.status === 200 && d.created !== true, status: text(d.status), ownerStaffId: text(d.ownerStaffId), note: text(d.note).slice(0, 300) };
   }
 
   /* ------------------------------ talking to ProEase+ ------------------------------ */
@@ -451,7 +509,7 @@
     API: API, STAGES: STAGES, FILE_STATUSES: FILE_STATUSES, PRESETS: PRESETS, SIZE_TIERS: SIZE_TIERS, PLANS: PLANS, COUNTRIES: COUNTRIES, MAX_ADDONS: MAX_ADDONS,
     stageProblem: stageProblem, readyProblems: readyProblems, applyGate: applyGate, applyBody: applyBody, applyFailure: applyFailure, applyResults: applyResults,
     normaliseTemplates: normaliseTemplates, base64ToBlob: base64ToBlob, summarisePreview: summarisePreview, previewRecord: previewRecord, errorReportCsv: errorReportCsv, summariseCompany: summariseCompany,
-    prefillCompany: prefillCompany, buildCompanyPayload: buildCompanyPayload, suggestLoginCode: suggestLoginCode, loginCodeProblem: loginCodeProblem, ownerAccess: ownerAccess, safeLink: safeLink, companyProblems: companyProblems, companyResult: companyResult,
+    prefillCompany: prefillCompany, buildCompanyPayload: buildCompanyPayload, suggestLoginCode: suggestLoginCode, loginCodeProblem: loginCodeProblem, ownerAccess: ownerAccess, entitlementsBody: entitlementsBody, entitlementsResult: entitlementsResult, readEntitlements: readEntitlements, seatsLine: seatsLine, safeLink: safeLink, companyProblems: companyProblems, companyResult: companyResult,
     wake: wake, forgetAwake: forgetAwake, request: request, joinUrl: joinUrl, ymdKL: ymdKL, templateUrl: templateUrl, safeFilename: safeFilename, addMonths: addMonths
   };
   if (typeof module === 'object' && module.exports) module.exports = Core; else root.SetupCore = Core;

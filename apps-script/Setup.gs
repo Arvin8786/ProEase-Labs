@@ -16,7 +16,7 @@
  *   payload    base64url(JSON { scope, companyId | labsProjectCode, issuedAt, expiresAt, nonce })
  *              times are epoch MILLISECONDS, expiresAt - issuedAt <= 10 minutes, nonce is random and 16+ characters
  *   signature  base64url(HMAC-SHA256(payload text exactly as sent, LABS_SIGNING_SECRET)); no "=" padding on either part
- *   scopes     labs:company | labs:templates | labs:import:preview | labs:import:apply | labs:import:report | labs:status | labs:summary | labs:restoreOwner
+ *   scopes     labs:company | labs:templates | labs:import:preview | labs:import:apply | labs:import:report | labs:status | labs:summary | labs:entitlements | labs:restoreOwner
  *   claims     the create-company token carries labsProjectCode ONLY (no company exists yet); every other token carries the
  *              real companyId (templates may carry labsProjectCode before the company exists). One fresh token per call.
  *
@@ -38,7 +38,7 @@ var SETUP_ = {
   STAGES: ['Approved', 'Kickoff', 'Configuring', 'Data import', 'Testing with client', 'Go-live', 'Handover'],
   FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Previewed', 'Imported', 'Checked'],
   MANUAL_FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Checked'],
-  SCOPES: ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:restoreOwner'],
+  SCOPES: ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner'],
   STATUS_APPROVED: 'Approved',
   STATUS_SETUP: 'Setup',
   STATUS_READY: 'Ready'
@@ -131,8 +131,8 @@ function setupCleanUrl_(raw) {
   return m[1] + (m[2] ? m[2].replace(/\/+$/, '') : '');
 }
 
-/** The original ProEase+ scopes, plus labs:entitlements which only the generic-signed connector offers. */
-function setupScopeKnown_(scope) { return SETUP_.SCOPES.indexOf(scope) !== -1 || scope === 'labs:entitlements'; }
+/** Every scope ProEase+ knows (GO_LIVE.md). Which of them a product may use is decided by its connector's capabilities. */
+function setupScopeKnown_(scope) { return SETUP_.SCOPES.indexOf(scope) !== -1; }
 
 function setupRequireOwner_(body) {
   if (body.sessionRole !== 'owner') throw new Error('Only the owner can do this.');
@@ -166,8 +166,6 @@ function setupToken_(body) {
   var project = setupProject_(body.projectId);
   var product = regProductOfProject_(project), conn = regConnector_(product.connector);
   if (conn.mode !== 'signed-direct') throw new Error(product.name + ' has no connector that supports this action.');
-  // labs:entitlements exists only on the generic-signed connector; every other scope is one of the original ProEase+ scopes.
-  if (scope === 'labs:entitlements' ? conn.id !== 'generic-signed' : SETUP_.SCOPES.indexOf(scope) === -1) throw new Error(product.name + ' does not support this action.');
   if (!regCan_(product, REG_SCOPE_CAP_[scope])) throw new Error(product.name + ' does not support this action.');
   var baseUrl = setupBaseUrl_(project, product);
   var code = project.Project_Code, companyId = String(project.ProEasePlus_Company_ID || '');
