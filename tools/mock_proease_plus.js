@@ -5,12 +5,15 @@
 //   routes      POST company, GET templates (?include=files | ?id=), POST import/preview (multipart, previewId), POST import/apply
 //               (JSON { previewId, confirm, allOrNothing }), GET import/report, POST company/status, GET company/summary
 //   answers     400 / 401 / 403 / 404 / 409 (confirm_required, stale_preview, already_applied) / 413 / 422 (has_errors) with { error, code }
+// NEW SIGN-IN DESIGN (ASSUMED, not yet in ProEase+ docs/GO_LIVE.md): create takes loginCode and returns loginCode + a one-time
+// activationLink; POST /api/labs/company/restore-owner (scope labs:restoreOwner, { reason }) returns a new link and voids the old;
+// the staff preview carries seats { allowed, used, adds, overBy }. Update these to the real contract when ProEase+ publishes it.
 // The spreadsheet itself is faked: a "filled template" is a text file whose first line is  TEMPLATE:<id>  followed by a header
 // row and data rows (first column is the key). Everything else (status codes, JSON shapes, 30 minute previews that are lost
 // on a restart, one-use nonces, project-code binding) follows the real server.
 const crypto = require('crypto');
 
-const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary'];
+const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:restoreOwner'];
 // A generic-signed product accepts one more scope (set entitlements). The ProEase+ mock does not: the real server has no such scope.
 const GENERIC_SCOPES = SCOPES.concat(['labs:entitlements']);
 const PRESETS = ['cafe', 'restaurant', 'hawker', 'grocery', 'supermarket', 'generalRetail', 'generalTrading'];
@@ -25,12 +28,13 @@ const TEMPLATES = [
   { id: 'leaveBalances', label: 'Leave balances', description: 'Days of leave each person has, by staff ID.', schemaVersion: 1, keyHeader: 'Staff ID', headers: ['Staff ID', 'Days'] },
   { id: 'staff', label: 'Staff records', description: 'Update people already in the company, by staff ID.', schemaVersion: 1, keyHeader: 'Staff ID', headers: ['Staff ID', 'Name', 'Email', 'Phone'] },
 ];
+const SEATS = 3;
 const TTL = 30 * 60 * 1000, MAX_LIFETIME = 10 * 60 * 1000, SKEW = 60 * 1000;
 const b64u = b => Buffer.from(b).toString('base64url');
 
 function create(opts) {
   const o = Object.assign({ secret: '', now: () => Date.now(), origin: '' }, opts);
-  const S = { companies: {}, byProject: {}, nonces: new Set(), previews: new Map(), data: {}, calls: [], audit: [], failApply: false, regs: new Set(), seq: 0 };
+  const S = { codes: {}, links: new Set(), companies: {}, byProject: {}, nonces: new Set(), previews: new Map(), data: {}, calls: [], audit: [], failApply: false, regs: new Set(), seq: 0 };
   const stats = () => ({ calls: S.calls.length });
 
   const reply = (status, body, extra) => ({ status, body, headers: Object.assign({ 'content-type': 'application/json' }, extra || {}) });
@@ -74,9 +78,10 @@ function create(opts) {
     const country = b.country === 'SG' || b.country === 'MY' ? b.country : null;
     const addOns = Array.isArray(b.industryAddOns) ? b.industryAddOns.filter(x => typeof x === 'string').slice(0, 6) : [];
     const planned = b.plannedBranches === undefined || b.plannedBranches === null ? 0 : Number(b.plannedBranches);
-    const v = { businessName: s(b.businessName, 120), registrationNumber: s(b.registrationNumber, 40), country, industryPreset: s(b.industryPreset, 40), industryAddOns: addOns, sizeTier: s(b.sizeTier, 20) || 'small', plan: b.plan, plannedBranches: planned, ownerName: s(b.ownerName, 120), ownerEmail: s(b.ownerEmail, 200).toLowerCase(), labsProjectCode: s(b.labsProjectCode, 60) };
+    const v = { businessName: s(b.businessName, 120), registrationNumber: s(b.registrationNumber, 40), country, industryPreset: s(b.industryPreset, 40), industryAddOns: addOns, sizeTier: s(b.sizeTier, 20) || 'small', plan: b.plan, plannedBranches: planned, loginCode: s(b.loginCode, 40).toUpperCase(), ownerName: s(b.ownerName, 120), ownerEmail: s(b.ownerEmail, 200).toLowerCase(), labsProjectCode: s(b.labsProjectCode, 60) };
     const regKey = String(v.registrationNumber).toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!v.businessName) return 'The business name is needed.';
+    if (!/^[A-Z0-9]{3,20}$/.test(v.loginCode)) return 'The company login code is 3 to 20 letters and numbers.';
     if (!country) return 'The country must be SG or MY.';
     if (regKey.length < 4 || regKey.length > 20) return 'The registration number should be a UEN (Singapore) or an SSM number (Malaysia).';
     if (!PRESETS.includes(v.industryPreset)) return 'The industry preset is not one ProEase+ knows.';
@@ -91,6 +96,7 @@ function create(opts) {
     return v;
   }
 
+  const newLink = () => { const l = 'https://app.example.com/activate?t=' + crypto.randomBytes(18).toString('base64url'); S.links.add(l); return l; };
   const templateBytes = t => Buffer.from('TEMPLATE:' + t.id + '\n' + t.headers.join(',') + '\n');
   const listTemplate = (t, files) => Object.assign({ id: t.id, label: t.label, description: t.description, schemaVersion: t.schemaVersion, keyHeader: t.keyHeader, columns: t.headers.map(h => ({ header: h, type: 'text', required: h === t.keyHeader })), fileName: 'proease-' + t.id + '-template.xlsx' }, files ? { fileBase64: templateBytes(t).toString('base64') } : {});
 
@@ -117,7 +123,9 @@ function create(opts) {
       else if (before !== r.join(',')) { counts.overwrite++; rows.push({ row: rowNumber, key, action: 'overwrite', errors: [], changes: [{ column: template.headers[1], before: before.split(',')[1], after: r[1] }] }); }
       else counts.unchanged++;
     });
-    return { fileName, templateId: template.id, label: template.label, fileErrors, warnings, counts, rows, rowsTruncated: false, reportPath: '', _parsed: parsed, _template: template };
+    const out = { fileName, templateId: template.id, label: template.label, fileErrors, warnings, counts, rows, rowsTruncated: false, reportPath: '', _parsed: parsed, _template: template };
+    if (template.id === 'staff') { const used = Object.keys(data).length; out.seats = { allowed: SEATS, used, adds: counts.add, overBy: Math.max(0, used + counts.add - SEATS) }; }
+    return out;
   }
   const totalsOf = e => { const t = { add: 0, overwrite: 0, unchanged: 0, errors: 0, fileErrors: 0 }; e.files.forEach(f => { t.add += f.counts.add; t.overwrite += f.counts.overwrite; t.unchanged += f.counts.unchanged; t.errors += f.counts.errors; t.fileErrors += f.fileErrors.length; }); return t; };
   const publicFile = (f, id) => { const o2 = Object.assign({}, f); delete o2._parsed; delete o2._template; o2.reportPath = '/api/labs/import/report?id=' + id + '&template=' + f.templateId; return o2; };
@@ -134,10 +142,12 @@ function create(opts) {
       const v = validateCompany(req.json || {}); if (typeof v === 'string') return err(400, v);
       if (v.labsProjectCode !== a.projectCode) return err(403, 'The token is for a different Labs project.', 'wrong_company');
       if (S.byProject[v.labsProjectCode]) { const id = S.byProject[v.labsProjectCode]; return reply(200, { companyId: id, created: false, status: S.companies[id].status, ownerStaffId: S.companies[id].ownerStaffId, invitation: 'recorded' }); }
+      if (S.codes[v.loginCode]) return err(409, 'That company login code is already taken. Choose another.');
       if (S.regs.has(v.regKey)) return err(409, 'A company with this registration number already exists.');
       const id = 'cmp' + (++S.seq) + crypto.randomBytes(3).toString('hex'); S.regs.add(v.regKey);
-      S.companies[id] = Object.assign({}, v, { id, status: 'setup', stage: '', expectedDate: null, contactLine: '', ownerStaffId: 'EXE0001', createdAt: new Date(o.now()).toISOString(), history: [] }); S.byProject[v.labsProjectCode] = id; S.data[id] = {};
-      return reply(201, { companyId: id, created: true, status: 'setup', ownerStaffId: 'EXE0001', invitation: 'recorded' });
+      S.companies[id] = Object.assign({}, v, { id, status: 'setup', stage: '', expectedDate: null, contactLine: '', ownerStaffId: 'EXE0001', createdAt: new Date(o.now()).toISOString(), history: [] }); S.byProject[v.labsProjectCode] = id; S.data[id] = {}; S.codes[v.loginCode] = id; const link = newLink(); 
+      S.companies[id].loginCode = v.loginCode;
+      return reply(201, { companyId: id, created: true, status: 'setup', ownerStaffId: 'EXE0001', invitation: 'recorded', loginCode: v.loginCode, activationLink: link });
     }
     if (M === 'GET' && P === '/api/labs/templates') {
       const a = auth(h, 'labs:templates', 'optional', q); if (a.status) return a;
@@ -190,6 +200,13 @@ function create(opts) {
       if (!Object.keys(patch).length) return err(400, 'Send a status, a stage text, an expected date or a contact line.');
       const before = a.company.status; Object.assign(a.company, patch);
       return reply(200, { companyId: a.companyId, status: patch.status || before });
+    }
+    if (M === 'POST' && P === '/api/labs/company/restore-owner') {
+      const a = auth(h, 'labs:restoreOwner', 'required', q, req.json); if (a.status) return a;
+      const reason = String((req.json || {}).reason || '').trim();
+      if (reason.length < 8) return err(400, 'Say why owner access is being restored (at least 8 characters).');
+      S.links.clear(); const link = newLink(); S.audit.push({ at: o.now(), companyId: a.companyId, reason });
+      return reply(200, { companyId: a.companyId, loginCode: a.company.loginCode, activationLink: link });
     }
     if (M === 'GET' && P === '/api/labs/company/summary') {
       const a = auth(h, 'labs:summary', 'required', q); if (a.status) return a;

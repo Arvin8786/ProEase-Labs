@@ -16,6 +16,7 @@
      POST /api/labs/import/apply            labs:import:apply     JSON { previewId, confirm, allOrNothing }  (never the files again)
      GET  /api/labs/import/report?id=&template=  labs:import:report -> the row-level problem list (.xlsx)
      POST /api/labs/company/status          labs:status           JSON { status?, stage?, expectedDate?, contactLine? }
+     POST /api/labs/company/restore-owner   labs:restoreOwner     JSON { reason }  -> { activationLink, loginCode? }  (ASSUMED shape: not in ProEase+ docs yet)
      GET  /api/labs/company/summary         labs:summary          -> { counts:{<templateId>:n}, history:[...], status, stage, ... }
    Errors are { error: "plain text", code? }. That text is shown as it is for 400, 403, 409 and 422. */
 (function (root) {
@@ -28,7 +29,8 @@
     templates: '/api/labs/templates',
     preview: '/api/labs/import/preview',
     apply: '/api/labs/import/apply',
-    report: '/api/labs/import/report'
+    report: '/api/labs/import/report',
+    restoreOwner: '/api/labs/company/restore-owner'
   };
   // Ids and labels exactly as ProEase+ knows them (src/core/presets and sizeTiers).
   var PRESETS = [
@@ -156,12 +158,22 @@
     var counts = { add: num(t.add), overwrite: num(t.overwrite), unchanged: num(t.unchanged), rowErrors: num(t.errors), fileErrors: num(t.fileErrors) };
     var warnings = 0;
     files.forEach(function (f) { warnings += f.warnings.length; });
+    var seats = readSeats(raw.seats || (raw.totals && raw.totals.seats) || firstSeats(raw.files));
     return {
       previewId: text(raw.previewId), expiresAt: text(raw.expiresAt),
       counts: { add: counts.add, overwrite: counts.overwrite, unchanged: counts.unchanged, errors: counts.rowErrors + counts.fileErrors + unreadable.length, warnings: warnings, fileErrors: counts.fileErrors + unreadable.length },
       needsConfirm: raw.needsConfirm === true, canApply: raw.canApply === true,
-      files: files, unreadable: unreadable
+      files: files, unreadable: unreadable, seats: seats
     };
+  }
+
+  function firstSeats(files) { var f = (Array.isArray(files) ? files : []).filter(function (x) { return x && x.seats; })[0]; return f && f.seats; }
+  /** Staff seat details from a preview: { allowed, used, adds, overBy }. null when ProEase+ sent none. ASSUMED field names. */
+  function readSeats(v) {
+    if (!v || typeof v !== 'object') return null;
+    var allowed = num(v.allowed), used = num(v.used), adds = num(v.adds != null ? v.adds : v.add);
+    var over = v.overBy != null ? num(v.overBy) : v.over != null ? num(v.over) : Math.max(0, used + adds - allowed);
+    return { allowed: allowed, used: used, adds: adds, overBy: over };
   }
 
   /** What Labs records about a preview: counts only, per template. Never file names, rows or messages. */
@@ -263,6 +275,7 @@
     var outlets = toInt(answers.q_outlets);
     return {
       businessName: text(answers.q_business_name || quote.Customer_Company || project.Project_Name),
+      loginCode: '',
       registrationNumber: text(answers.q_reg_no),
       country: country,
       industryPreset: preset,
@@ -279,7 +292,7 @@
   function buildCompanyPayload(f, projectCode) {
     var addOns = (Array.isArray(f.industryAddOns) ? f.industryAddOns : []).map(text).filter(Boolean);
     return {
-      businessName: text(f.businessName), registrationNumber: text(f.registrationNumber), country: text(f.country),
+      businessName: text(f.businessName), loginCode: text(f.loginCode).toUpperCase(), registrationNumber: text(f.registrationNumber), country: text(f.country),
       industryPreset: text(f.industryPreset), industryAddOns: addOns, sizeTier: text(f.sizeTier), plan: text(f.plan),
       plannedBranches: toInt(f.plannedBranches),
       ownerName: text(f.ownerName), ownerEmail: text(f.ownerEmail).toLowerCase(), labsProjectCode: text(projectCode)
@@ -299,15 +312,45 @@
     if (ids(SIZE_TIERS).indexOf(d.sizeTier) === -1) p.push('Choose the business size.');
     if (ids(PLANS).indexOf(d.plan) === -1) p.push('Choose the plan.');
     if (d.plannedBranches === null || d.plannedBranches < 0 || d.plannedBranches > 200) p.push('Planned branches is a whole number from 0 to 200.');
+    if (loginCodeProblem(d.loginCode)) p.push(loginCodeProblem(d.loginCode));
     if (!d.ownerName) p.push('Owner name is required.');
     if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(d.ownerEmail)) p.push('A valid owner email is required (the invitation goes there).');
     return p;
   }
+  var LEGAL = /\b(sdn\.?|bhd\.?|berhad|pte\.?|ltd\.?|limited|enterprise|enterprises|trading|plt|llp|co\.?|company|and|dan)\b/gi;
+  /**
+   * A login code to start from, taken from the business name: capital letters and numbers only, 4 to 12 characters.
+   * "Kedai Aisyah Sdn Bhd" gives KEDAIAISYAH. It is only a suggestion; the owner edits it, and ProEase+ decides whether it is free.
+   */
+  function suggestLoginCode(name) {
+    var base = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(LEGAL, ' ').replace(/[^A-Za-z0-9 ]+/g, ' ').trim().toUpperCase();
+    var words = base.split(/\s+/).filter(Boolean), code = words.join('');
+    code = code.slice(0, 12);
+    return code.length >= 3 ? code : '';
+  }
+  /** '' when fine. Letters and numbers only, 3 to 20 characters. Whether it is already taken is for ProEase+ to say (409). */
+  function loginCodeProblem(code) {
+    var c = String(code == null ? '' : code).trim();
+    if (!c) return 'Choose a company login code (letters and numbers).';
+    if (!/^[A-Za-z0-9]{3,20}$/.test(c)) return 'The company login code is 3 to 20 letters and numbers, with no spaces or symbols.';
+    return '';
+  }
+  /** Accepts only a secure link. Anything else is dropped rather than shown as something to click. */
+  function safeLink(v) {
+    var s = text(v);
+    try { var u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch (e) { return ''; }
+  }
+  /** The one-time owner details from a create or restore answer. Held in memory by the page; never stored. */
+  function ownerAccess(data) {
+    var d = data && typeof data === 'object' ? data : {};
+    return { link: safeLink(d.activationLink), loginCode: text(d.loginCode) };
+  }
+
   /** 201 (created) or 200 (this project's company already existed) are both success; the company ID is the same. */
   function companyResult(res) {
     var d = res && res.data && typeof res.data === 'object' ? res.data : {};
     var id = text(d.companyId);
-    return { companyId: id, created: d.created === true || res.status === 201, repeat: res.status === 200 && d.created !== true, status: text(d.status), ownerStaffId: text(d.ownerStaffId), invitation: text(d.invitation) };
+    return { access: ownerAccess(d), companyId: id, created: d.created === true || res.status === 201, repeat: res.status === 200 && d.created !== true, status: text(d.status), ownerStaffId: text(d.ownerStaffId), invitation: text(d.invitation) };
   }
 
   /* ------------------------------ talking to ProEase+ ------------------------------ */
@@ -408,7 +451,7 @@
     API: API, STAGES: STAGES, FILE_STATUSES: FILE_STATUSES, PRESETS: PRESETS, SIZE_TIERS: SIZE_TIERS, PLANS: PLANS, COUNTRIES: COUNTRIES, MAX_ADDONS: MAX_ADDONS,
     stageProblem: stageProblem, readyProblems: readyProblems, applyGate: applyGate, applyBody: applyBody, applyFailure: applyFailure, applyResults: applyResults,
     normaliseTemplates: normaliseTemplates, base64ToBlob: base64ToBlob, summarisePreview: summarisePreview, previewRecord: previewRecord, errorReportCsv: errorReportCsv, summariseCompany: summariseCompany,
-    prefillCompany: prefillCompany, buildCompanyPayload: buildCompanyPayload, companyProblems: companyProblems, companyResult: companyResult,
+    prefillCompany: prefillCompany, buildCompanyPayload: buildCompanyPayload, suggestLoginCode: suggestLoginCode, loginCodeProblem: loginCodeProblem, ownerAccess: ownerAccess, safeLink: safeLink, companyProblems: companyProblems, companyResult: companyResult,
     wake: wake, forgetAwake: forgetAwake, request: request, joinUrl: joinUrl, ymdKL: ymdKL, templateUrl: templateUrl, safeFilename: safeFilename, addMonths: addMonths
   };
   if (typeof module === 'object' && module.exports) module.exports = Core; else root.SetupCore = Core;

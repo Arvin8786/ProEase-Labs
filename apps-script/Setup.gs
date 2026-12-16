@@ -16,7 +16,7 @@
  *   payload    base64url(JSON { scope, companyId | labsProjectCode, issuedAt, expiresAt, nonce })
  *              times are epoch MILLISECONDS, expiresAt - issuedAt <= 10 minutes, nonce is random and 16+ characters
  *   signature  base64url(HMAC-SHA256(payload text exactly as sent, LABS_SIGNING_SECRET)); no "=" padding on either part
- *   scopes     labs:company | labs:templates | labs:import:preview | labs:import:apply | labs:import:report | labs:status | labs:summary
+ *   scopes     labs:company | labs:templates | labs:import:preview | labs:import:apply | labs:import:report | labs:status | labs:summary | labs:restoreOwner
  *   claims     the create-company token carries labsProjectCode ONLY (no company exists yet); every other token carries the
  *              real companyId (templates may carry labsProjectCode before the company exists). One fresh token per call.
  *
@@ -38,14 +38,14 @@ var SETUP_ = {
   STAGES: ['Approved', 'Kickoff', 'Configuring', 'Data import', 'Testing with client', 'Go-live', 'Handover'],
   FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Previewed', 'Imported', 'Checked'],
   MANUAL_FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Checked'],
-  SCOPES: ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary'],
+  SCOPES: ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:restoreOwner'],
   STATUS_APPROVED: 'Approved',
   STATUS_SETUP: 'Setup',
   STATUS_READY: 'Ready'
 };
 var SETUP_PROJECT_HEADERS_ = ['Project_Code', 'Customer_ID', 'Quote_ID', 'Intake_ID', 'Setup_Status', 'Setup_Stage', 'Setup_Months', 'Target_Date', 'Approved_At', 'Approved_By', 'ProEasePlus_URL', 'ProEasePlus_Company_ID', 'Ready_At', 'Ready_By', 'Setup_Checklist_JSON', 'Setup_Timeline_JSON', 'Setup_Contact_Line'];
 var SETUP_IMPORT_HEADERS_ = ['Import_ID', 'Project_Code', 'Template', 'Action', 'Rows_Add', 'Rows_Overwrite', 'Errors', 'Warnings', 'Outcome', 'Confirmed', 'By', 'At'];
-var SETUP_ADMIN_ACTIONS_ = ['adminSetupApprove', 'adminSetupUpdate', 'adminSetupStage', 'adminSetupToken', 'adminSetupCompanyDone', 'adminSetupFile', 'adminSetupRecord', 'adminSetupStatusDone'];
+var SETUP_ADMIN_ACTIONS_ = ['adminSetupApprove', 'adminSetupUpdate', 'adminSetupStage', 'adminSetupToken', 'adminSetupCompanyDone', 'adminSetupFile', 'adminSetupRecord', 'adminSetupStatusDone', 'adminSetupRestoreDone'];
 // Project_Links columns a worker may still see (progress only). Everything else about setup is owner-only.
 var SETUP_WORKER_VISIBLE_ = ['Project_Code', 'Setup_Status', 'Setup_Stage', 'Target_Date'];
 
@@ -156,6 +156,8 @@ function setupTemplateKey_(value) {
  *   labs:status          company exists; "ready" only after the checklist and payment are confirmed, "setup" only from Ready.
  *                        The status body (stage text, target date, contact line) is built here from the project, not by the browser.
  *   labs:summary         company exists
+ *   labs:restoreOwner    company exists and a typed reason (8 to 200 characters); the reason is held in the pending marker so the log entry
+ *                        can only be written for the request that was signed
  */
 function setupToken_(body) {
   setupRequireOwner_(body);
@@ -170,7 +172,7 @@ function setupToken_(body) {
   var baseUrl = setupBaseUrl_(project, product);
   var code = project.Project_Code, companyId = String(project.ProEasePlus_Company_ID || '');
   var claims = { scope: scope };
-  var pending = null, extra = {};
+  var pending = null, pendingValue = '', extra = {};
 
   if (scope === 'labs:company') {
     if (companyId) throw new Error('This project already has a ProEase+ company (' + companyId + ').');
@@ -195,19 +197,21 @@ function setupToken_(body) {
       send.expectedDate = String(project.Target_Date || '').replace(/^'/, '');
       send.contactLine = String(project.Setup_Contact_Line || '');
       extra.statusBody = send;
+    } else if (scope === 'labs:restoreOwner') {
+      var reason = setupReason_(body.reason);
+      pending = 'restore'; pendingValue = reason;
     } else if (scope === 'labs:import:apply') {
       var problem = setupApplyProblem_(setupPreviewGet_(code), body, Date.now());
       if (problem) throw new Error(problem);
     }
   }
   var minted = setupMint_(claims, product);
-  if (pending) CacheService.getScriptCache().put(setupPendingKey_(code, pending), String(Date.now()), SETUP_.PENDING_SECONDS);
+  if (pending) CacheService.getScriptCache().put(setupPendingKey_(code, pending), pendingValue || String(Date.now()), SETUP_.PENDING_SECONDS);
   var out = { ok: true, token: minted.token, expiresAt: minted.expiresAt, expiresIn: minted.expiresIn, scope: scope, companyId: claims.companyId || '', labsProjectCode: code, baseUrl: baseUrl };
   Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
   return out;
 }
 
-/** Stage a company returns to when it is set back to Setup. */
 /** Stage a company returns to when set back to Setup: the stage just before the first "Ready" stage. */
 function setupStageAfterBack_(project) {
   var rows = regStages_(regProductOfProject_(project)), first = firstFlag_(rows, 'readyGate');
@@ -221,12 +225,21 @@ function setupReadyStage_(project) {
   return first === -1 ? project.Setup_Stage : rows[first].name;
 }
 
+/** The typed reason for restoring owner access. Plain text; it is logged, so it must not hold a link or a password. */
+function setupReason_(value) {
+  var r = String(value == null ? '' : value).replace(/[\u0000-\u001F]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (r.length < 8) throw new Error('Type the reason for restoring owner access (at least 8 characters).');
+  if (r.length > 200) throw new Error('The reason is too long (200 characters at most).');
+  if (/https?:\/\/|activate|password\s*[:=]/i.test(r)) throw new Error('Do not put links or passwords in the reason. Say why access is being restored.');
+  return r;
+}
+
 function setupPendingKey_(code, what) { return 'setup_pending_' + code + '_' + what; }
 function setupTakePending_(code, what) {
-  var cache = CacheService.getScriptCache(), key = setupPendingKey_(code, what);
-  if (!cache.get(key)) return false;
+  var cache = CacheService.getScriptCache(), key = setupPendingKey_(code, what), v = cache.get(key);
+  if (!v) return false;
   cache.remove(key);
-  return true;
+  return v;
 }
 
 /** The latest recorded preview per project. Counts only; kept in the script cache (6 h) and never written to the sheet. */
@@ -365,6 +378,7 @@ function setupAdminAction_(body) {
   if (a === 'adminSetupFile') return setupFile_(body);
   if (a === 'adminSetupRecord') return setupRecord_(body);
   if (a === 'adminSetupStatusDone') return setupStatusDone_(body);
+  if (a === 'adminSetupRestoreDone') return setupRestoreDone_(body);
   throw new Error('Unknown admin action.');
 }
 
@@ -474,6 +488,19 @@ function setupCompanyDone_(body) {
     Setup_Timeline_JSON: setupEvent_(project, (body.created === false ? 'ProEase+ already had this company (ID ' + id + '), linked it. ' : 'ProEase+ company created (ID ' + id + '). ') + 'Status: Setup', setupWho_(body))
   });
   return { ok: true, companyId: id, message: 'Company ID saved. Status is now Setup.' };
+}
+
+/**
+ * After ProEase+ restored owner access. Logs that it happened, who did it and the typed reason. The reason comes from the
+ * signed request's marker, not from this call, so nothing else can be written. The one-time link and login code are never
+ * seen here: the browser shows them once and does not send them.
+ */
+function setupRestoreDone_(body) {
+  var project = setupProject_(body.projectId), reason = setupTakePending_(project.Project_Code, 'restore');
+  if (!reason) throw new Error('No restore of owner access was started for this project.');
+  var who = setupWho_(body);
+  setupSave_(project, { Setup_Timeline_JSON: setupEvent_(project, 'Owner access restored. Reason: ' + reason, who) });
+  return { ok: true, message: 'Logged: owner access restored.' };
 }
 
 /** After ProEase+ accepted "ready" or "setup". Needs the marker left by the token request. */

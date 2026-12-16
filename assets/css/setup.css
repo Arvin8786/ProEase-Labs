@@ -56,3 +56,8 @@
 .setup-count { display: block; color: #1d6b43; }
 .setup-addons { border: 1px solid var(--line, #e3e0d8); border-radius: 8px; padding: .5rem .75rem; grid-column: 1 / -1; display: grid; gap: .25rem; }
 .setup-addons legend { font-weight: 600; padding: 0 .25rem; }
+
+/* one-time owner link and login code */
+.setup-onetime { border: 2px solid #b8860b; background: #fffbea; }
+.setup-onetime input[readonly] { flex: 1 1 14rem; min-width: 0; font-family: ui-monospace, monospace; }
+.setup-onetime .setup-inline { flex-wrap: wrap; }

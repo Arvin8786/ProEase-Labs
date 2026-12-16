@@ -8,7 +8,7 @@
   var Core = window.SetupCore, Conn = window.LabsConnectors, A = null;
   // The product name shown in wording. 'ProEase+' unless the selected project belongs to another product (see T below).
   var NAME = 'ProEase+';
-  var selected = '', busy = false, templates = {}, templateErrors = {}, previews = {}, picked = {}, summaries = {};
+  var selected = '', busy = false, templates = {}, templateErrors = {}, previews = {}, picked = {}, summaries = {}, oneTime = {};   // oneTime: link + code shown once, in memory only
   var MAX_FILE = 5 * 1024 * 1024, MAX_FILES = 10;   // the limits ProEase+ applies
 
   /* ------------------------------ small helpers ------------------------------ */
@@ -183,6 +183,7 @@
     ]));
     box.appendChild(detailsCard(p));
     box.appendChild(stagesCard(p));
+    if (oneTime[p.Project_ID]) box.appendChild(oneTimeCard(p));
     if (pn.company) box.appendChild(companyCard(p));
     if (pn.files) box.appendChild(filesCard(p));
     if (pn.history) box.appendChild(historyCard(p));
@@ -232,12 +233,66 @@
   }
 
   /* --- company --- */
+  /**
+   * The owner's one-time activation link and login code. Held in this page's memory only: not in the sheet, the timeline,
+   * a log, localStorage or sessionStorage. Dismiss it, reload the page or sign out and it is gone for good.
+   */
+  function oneTimeCard(p) {
+    var o = oneTime[p.Project_ID], kids = [];
+    kids.push(h('p', { class: 'setup-problems', role: 'alert', text: 'Shown once. Send it to the customer owner securely (not in a public chat or a shared document). It cannot be shown again; if it is lost, use "Restore owner access".' }));
+    function row(label, value, what) {
+      var input = h('input', { type: 'text', readonly: true, value: value, 'aria-label': label, onfocus: function (e) { e.target.select(); } });
+      var btn = h('button', { type: 'button', class: 'button small ghost', text: 'Copy', onclick: function () {
+        var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 2000); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(value).then(done, function () { input.select(); status('Press Ctrl+C (or hold and Copy) to copy the ' + what + '.', 'busy'); });
+        else { input.select(); status('Press Ctrl+C (or hold and Copy) to copy the ' + what + '.', 'busy'); }
+      } });
+      return h('label', { class: 'wide' }, [label, h('div', { class: 'setup-inline' }, [input, btn])]);
+    }
+    if (o.loginCode) kids.push(row('Company login code', o.loginCode, 'login code'));
+    if (o.link) kids.push(row('Owner activation link (one time)', o.link, 'link'));
+    else kids.push(h('p', { class: 'setup-problems', text: 'ProEase+ did not return a usable secure activation link. Use "Restore owner access" to get one.' }));
+    kids.push(h('button', { type: 'button', class: 'button small primary', text: 'I have sent it, hide this', onclick: function () { delete oneTime[p.Project_ID]; render(); } }));
+    return card(o.kind === 'restore' ? 'New owner access link' : 'Owner sign-in details', o.kind === 'restore' ? 'Restored. The old link no longer works.' : 'The company is created. The owner uses these to sign in for the first time.', kids, 'setup-onetime');
+  }
   function companyCard(p) {
-    if (p.ProEasePlus_Company_ID) return card('ProEase+ company', 'Created. Master files below go into this company.', [h('p', null, ['Company ID ', h('code', { text: p.ProEasePlus_Company_ID })])]);
+    if (p.ProEasePlus_Company_ID) return card('ProEase+ company', 'Created. Master files below go into this company.', [
+      h('p', null, ['Company ID ', h('code', { text: p.ProEasePlus_Company_ID })]),
+      h('button', { type: 'button', class: 'button small ghost', text: 'Restore owner access', onclick: function () { openRestore(p); } })
+    ]);
     return card('ProEase+ company', 'Fills from the fill-up form and the quotation where an answer clearly fits; the rest you choose. You can edit everything before it is sent.', [
       h('button', { type: 'button', class: 'button primary', text: 'Create ProEase+ company', onclick: function () { openCompany(p); } }),
       h('p', { class: 'muted', text: 'The details go straight from this page to ProEase+. Labs keeps only the company ID.' })
     ]);
+  }
+  /** Owner only: ProEase+ issues a fresh one-time link. Labs logs that it happened, who did it and the typed reason. */
+  function openRestore(p) {
+    var dlg = el('setup-company-dialog'); dlg.textContent = '';
+    var reason = h('textarea', { rows: '3', maxlength: '200', 'aria-label': 'Reason', placeholder: 'Why is owner access being restored? (for example: owner lost the phone with the link)' });
+    var problem = h('p', { class: 'setup-problems', hidden: true });
+    var go = h('button', { type: 'submit', class: 'button primary', text: 'Restore owner access' });
+    var form = h('form', { onsubmit: function (ev) {
+      ev.preventDefault();
+      var r = reason.value.replace(/\s+/g, ' ').trim();
+      problem.hidden = r.length >= 8; problem.textContent = 'Type the reason (at least 8 characters).';
+      if (r.length < 8) return;
+      if (!window.confirm('Restore owner access for ' + p.Project_Code + '? The current owner link stops working and a new one is made.')) return;
+      run('Restoring owner access', function (onStatus) {
+        return plus(p, 'labs:restoreOwner', { reason: r }, { path: Core.API.restoreOwner, method: 'POST', json: { reason: r } }, onStatus).then(function (res) {
+          var acc = Core.ownerAccess(res.data);
+          oneTime[p.Project_ID] = { link: acc.link, loginCode: acc.loginCode, kind: 'restore' };
+          render();
+          return sheet('adminSetupRestoreDone', { projectId: p.Project_ID }).catch(function (e) { e.noRetry = true; e.message = 'Owner access was restored in ProEase+ and the new link is shown below, but Labs could not log it (' + e.message + '). Do not restore again; copy the link now.'; throw e; });
+        });
+      }, function (r2) { dlg.close(); A.message(r2.message, 'success'); reload(); render(); });
+    } }, [
+      h('p', { class: 'muted', text: 'ProEase+ gives a new one-time link and the old one stops working. Labs saves only that this happened, who did it, when, and your reason. Do not put links or passwords in the reason.' }),
+      h('label', null, ['Reason *', reason]), problem,
+      h('div', { class: 'project-actions' }, [go, h('button', { type: 'button', class: 'button ghost', text: 'Close', onclick: function () { dlg.close(); render(); } })])
+    ]);
+    dlg.appendChild(h('div', { class: 'document-dialog-head' }, [h('div', null, [h('span', { class: 'section-kicker', text: 'PROEASE+' }), h('h2', { text: 'Restore owner access' })]), h('button', { type: 'button', class: 'button ghost small', text: 'Close', onclick: function () { dlg.close(); render(); } })]));
+    dlg.appendChild(h('div', { class: 'setup-dialog-body' }, [form]));
+    dlg.showModal();
   }
   function selectOf(list, value, blank) {
     var s = h('select', null, [opt('', blank || 'Choose…')].concat(list.map(function (x) { return opt(x.id, x.label); })));
@@ -250,6 +305,7 @@
     var result = h('div', { class: 'setup-result', hidden: true, 'aria-live': 'polite' }), problems = h('p', { class: 'setup-problems', hidden: true });
     var f = {
       businessName: h('input', { type: 'text', maxlength: '120', value: v.businessName }),
+      loginCode: h('input', { type: 'text', maxlength: '20', value: Core.suggestLoginCode(v.businessName), autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false' }),
       country: selectOf(Core.COUNTRIES, v.country, 'Choose the country'),
       registrationNumber: h('input', { type: 'text', maxlength: '40', value: v.registrationNumber }),
       industryPreset: selectOf(Core.PRESETS, v.industryPreset, 'Choose the industry'),
@@ -259,6 +315,9 @@
       ownerName: h('input', { type: 'text', maxlength: '120', value: v.ownerName }),
       ownerEmail: h('input', { type: 'email', maxlength: '200', value: v.ownerEmail })
     };
+    var codeEdited = false;
+    f.loginCode.addEventListener('input', function () { codeEdited = true; });
+    f.businessName.addEventListener('input', function () { if (!codeEdited) f.loginCode.value = Core.suggestLoginCode(f.businessName.value); });
     var regLabel = h('span', { text: 'Registration number (SSM or UEN) *' });
     function syncReg() { regLabel.textContent = (f.country.value === 'SG' ? 'UEN' : f.country.value === 'MY' ? 'SSM registration number' : 'Registration number (SSM or UEN)') + ' *'; }
     f.country.addEventListener('change', syncReg); syncReg();
@@ -268,7 +327,7 @@
     f.industryPreset.addEventListener('change', syncAddOns); syncAddOns();
     function lab(text, input, wide) { return h('label', { class: wide ? 'project-notes' : '' }, [typeof text === 'string' ? h('span', { text: text }) : text, input]); }
     var fields = h('div', { class: 'project-fields' }, [
-      lab('Business name *', f.businessName), lab('Country *', f.country), lab(regLabel, f.registrationNumber), lab('Industry *', f.industryPreset),
+      lab('Business name *', f.businessName), lab('Company login code * (letters and numbers; staff type this to sign in)', f.loginCode), lab('Country *', f.country), lab(regLabel, f.registrationNumber), lab('Industry *', f.industryPreset),
       lab('Business size *', f.sizeTier), lab('Plan *', f.plan), lab('Planned branches (0 to 200) *', f.plannedBranches),
       lab('Owner name *', f.ownerName), lab('Owner email (the invitation goes here) *', f.ownerEmail), addBox
     ]);
@@ -278,7 +337,7 @@
     function showResult(res, saved) {
       result.hidden = false; result.textContent = '';
       result.appendChild(h('h4', { text: saved ? (res.repeat ? 'Company already existed, linked' : 'Company created') : 'Company is in ProEase+, but not saved here yet' }));
-      result.appendChild(h('p', null, ['Company ID ', h('code', { text: res.companyId }), saved ? '. Saved on the project; status is now Setup.' : '.']));
+      result.appendChild(h('p', null, ['Company ID ', h('code', { text: res.companyId }), saved ? '. Saved on the project; status is now Setup. The owner sign-in details are shown once in the setup panel behind this window.' : '.']));
       result.appendChild(h('p', { class: 'muted', text: [res.status ? 'Status: ' + res.status : '', res.ownerStaffId ? 'Owner staff ID: ' + res.ownerStaffId : '', res.invitation ? 'Invitation: ' + res.invitation : ''].filter(Boolean).join(' · ') }));
       if (res.repeat) result.appendChild(h('p', { class: 'muted', text: 'ProEase+ already had a company for this project code, so nothing new was made. This is the same company.' }));
       if (!saved) result.appendChild(h('button', { type: 'button', class: 'button small primary', text: 'Save the company ID', onclick: function () { run('Saving the company ID', function () { return record(res.companyId, res.created); }, function () { showResult(res, true); reload(); }); } }));
@@ -293,16 +352,16 @@
         return plus(p, 'labs:company', {}, { path: Core.API.company, method: 'POST', json: payload }, onStatus).then(function (r) {
           var res = Core.companyResult(r);
           if (!res.companyId) { var e = new Error('ProEase+ answered but did not return a company ID. Check ProEase+ before trying again.'); e.noRetry = true; throw e; }
-          created = res;
+          created = res; oneTime[p.Project_ID] = { link: res.access.link, loginCode: res.access.loginCode || payload.loginCode, kind: 'create' };
           return record(res.companyId, res.created).then(function () { showResult(res, true); create.hidden = true; }, function (err) { showResult(res, false); err.noRetry = true; err.message = 'The company is in ProEase+, but Labs could not save its ID (' + err.message + '). Use "Save the company ID" below. Do not create it again.'; throw err; });
         });
       }, function () { reload(); });
     } }, [
       h('p', { class: 'muted', text: 'From ' + (intake ? 'fill-up form ' + intake.Intake_ID : 'no fill-up form') + (q ? ' and quotation ' + q.Quote_ID : '') + '. Where an answer did not clearly fit a choice, the choice is left blank for you.' }),
       fields, problems, result,
-      h('div', { class: 'project-actions' }, [create, h('button', { type: 'button', class: 'button ghost', text: 'Close', onclick: function () { dlg.close(); } })])
+      h('div', { class: 'project-actions' }, [create, h('button', { type: 'button', class: 'button ghost', text: 'Close', onclick: function () { dlg.close(); render(); } })])
     ]);
-    dlg.appendChild(h('div', { class: 'document-dialog-head' }, [h('div', null, [h('span', { class: 'section-kicker', text: 'PROEASE+' }), h('h2', { id: 'setup-company-title', text: 'Create ProEase+ company' })]), h('button', { type: 'button', class: 'button ghost small', text: 'Close', onclick: function () { dlg.close(); } })]));
+    dlg.appendChild(h('div', { class: 'document-dialog-head' }, [h('div', null, [h('span', { class: 'section-kicker', text: 'PROEASE+' }), h('h2', { id: 'setup-company-title', text: 'Create ProEase+ company' })]), h('button', { type: 'button', class: 'button ghost small', text: 'Close', onclick: function () { dlg.close(); render(); } })]));
     dlg.appendChild(h('div', { class: 'setup-dialog-body' }, [form]));
     dlg.showModal();
   }
@@ -440,6 +499,7 @@
       panel.textContent = '';
       var gate = Core.applyGate(pv.summary, pv.conf);
       panel.appendChild(h('div', { class: 'setup-tiles' }, [tile('Rows to add', c.add), tile('Rows to overwrite', c.overwrite, c.overwrite ? 'warn' : ''), tile('Unchanged', c.unchanged), tile('Problems', c.errors, c.errors ? 'bad' : ''), tile('Warnings', c.warnings, c.warnings ? 'warn' : '')]));
+      if (pv.summary.seats) { var st = pv.summary.seats; panel.appendChild(h('p', { class: st.overBy ? 'setup-problems' : 'muted', text: 'Staff seats: ' + st.allowed + ' allowed · ' + st.used + ' used · ' + st.adds + ' added by this import' + (st.overBy ? ' · over by ' + st.overBy + '. Raise the plan or remove people before applying.' : ' · within the plan.') })); }
       pv.summary.unreadable.forEach(function (u) { panel.appendChild(h('p', { class: 'setup-problems', text: (u.fileName ? u.fileName + ': ' : '') + u.error })); });
       pv.summary.files.forEach(function (f) {
         var fc = f.counts;
@@ -600,7 +660,7 @@
     el('setup-months').addEventListener('input', syncTarget); el('setup-start').addEventListener('input', syncTarget);
   });
   document.addEventListener('proease:data', function () { if (A && A.isOwner()) { if (selected && !project()) selected = ''; render(); } });
-  document.addEventListener('proease:signout', function () { selected = ''; templates = {}; templateErrors = {}; previews = {}; picked = {}; summaries = {}; ticks = {}; if (el('setup-detail')) { el('setup-detail').textContent = ''; el('setup-list').textContent = ''; } });
+  document.addEventListener('proease:signout', function () { selected = ''; templates = {}; templateErrors = {}; previews = {}; picked = {}; summaries = {}; oneTime = {}; ticks = {}; if (el('setup-detail')) { el('setup-detail').textContent = ''; el('setup-list').textContent = ''; } });
   window.ProEaseSetup = {
     open: function (projectId) {
       var proj = (S().projects || []).filter(function (p) { return p.Project_ID === projectId; })[0];

@@ -61,7 +61,7 @@ let pass = 0; const t = (name, fn) => { try { fn(); pass++; console.log('ok  ' +
 /* --- ProEase+ side: an independent verifier for the documented token contract --- */
 const SECRET = crypto.randomBytes(32).toString('hex');
 const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary'];
+const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:restoreOwner'];
 const usedNonces = new Set();
 /** Mirrors verifyLabsToken in server/labs/token.ts: "<payload>.<signature>", HMAC over the payload text exactly as sent. */
 function verify(token, secret, expectScope, nowMs, opts) {
@@ -213,7 +213,7 @@ t('every token has its own nonce (the server accepts each once) and unknown or o
   const a = verify(tokenFor(P1.Project_ID, 'labs:templates').token, SECRET), b = verify(tokenFor(P1.Project_ID, 'labs:templates').token, SECRET);
   assert.notStrictEqual(a.nonce, b.nonce);
   const seen = new Set(); for (let i = 0; i < 200; i++) seen.add(verify(tokenFor(P1.Project_ID, 'labs:templates').token, SECRET).nonce); assert.strictEqual(seen.size, 200);
-  for (const s of ['', 'admin', 'labs:delete', 'labs', 'company.create', 'templates.read', 'import.apply', 'company.status', 'import.preview', 'labs:company ']) assert.match(tokenFor(P1.Project_ID, s).message, /unknown token scope/i, s);
+  for (const s of ['', 'admin', 'labs:delete', 'labs', 'company.create', 'templates.read', 'import.apply', 'company.status', 'import.preview', 'labs:company ', 'labs:restore']) assert.match(tokenFor(P1.Project_ID, s).message, /unknown token scope/i, s);
   assert.deepStrictEqual(Array.from(run('SETUP_.SCOPES')), SCOPES);
 });
 t('only the owner can mint: workers, anonymous callers and a spoofed role are refused', () => {
@@ -503,6 +503,38 @@ t('the ready tokens are not interchangeable: a marker for ready cannot confirm s
   assert.match(adm('adminSetupStatusDone', { projectId: p, status: 'setup' }).message, /no setup change/i);
   assert.ok(adm('adminSetupStatusDone', { projectId: p, status: 'ready' }).ok);
   assert.ok(tokenFor(p, 'labs:status', { status: 'setup' }).ok); assert.ok(adm('adminSetupStatusDone', { projectId: p, status: 'setup' }).ok);
+});
+
+/* ================= one-time owner link and restore owner access ================= */
+const LINK = 'https://app.example.com/activate?t=SENTINEL-ONE-TIME-LINK-abcdef';
+t('company done never stores the one-time link, the login code or a password, even if they are sent along', () => {
+  const before = sheetText();
+  const r = adm('adminSetupCompanyDone', { projectId: P2.Project_ID, companyId: 'cmp_existing', activationLink: LINK, loginCode: 'SENTINELCODE', password: 'SENTINEL-pw-1234', ownerEmail: 'o@x.test' });
+  assert.ok(r.ok === false || r.ok === true); // already linked in an earlier test: refused, and still nothing stored
+  const after = sheetText() + logs.join('\n');
+  for (const bad of [LINK, 'SENTINEL-ONE-TIME-LINK', 'SENTINELCODE', 'SENTINEL-pw-1234']) assert.ok(!after.includes(bad), bad);
+  assert.ok(!before.includes('SENTINEL-ONE-TIME'));
+});
+t('restore owner access: owner only, needs a company and a typed reason with no link or password in it', () => {
+  const p = P1.Project_ID;
+  assert.strictEqual(admin('adminSetupToken', { projectId: p, scope: 'labs:restoreOwner', reason: 'Owner lost the phone' }, worker).error, 'FORBIDDEN');
+  assert.strictEqual(admin('adminSetupRestoreDone', { projectId: p }, worker).error, 'FORBIDDEN');
+  for (const bad of ['', 'short', 'x'.repeat(201), 'see https://x.test/activate?t=1 for it', 'password: hunter22 is lost']) assert.match(tokenFor(p, 'labs:restoreOwner', { reason: bad }).message, /reason|links or passwords/i, bad);
+  assert.match(tokenFor('does-not-exist', 'labs:restoreOwner', { reason: 'Owner lost the phone' }).message, /approve this project|not found/i);
+  const ok = tokenFor(p, 'labs:restoreOwner', { reason: 'Owner lost the phone' }); assert.ok(ok.ok, JSON.stringify(ok));
+  const c = verify(ok.token, SECRET, 'labs:restoreOwner'); assert.strictEqual(c.companyId, 'cmp_9f3A'); assert.ok(!('labsProjectCode' in c));
+  assert.ok(!sheetText().includes('Owner lost the phone'), 'a token alone writes nothing');
+});
+t('restore owner access: logging needs the signed request, logs who and why, never the link, and is single use', () => {
+  const p = P1.Project_ID; cacheStore.forEach((v, k) => { if (k.indexOf('setup_pending_') === 0) cacheStore.delete(k); });
+  assert.match(adm('adminSetupRestoreDone', { projectId: p, reason: 'Invented reason' }).message, /no restore of owner access was started/i);
+  assert.ok(tokenFor(p, 'labs:restoreOwner', { reason: '  Owner   lost the phone ' }).ok);
+  const r = adm('adminSetupRestoreDone', { projectId: p, reason: 'A different reason', activationLink: LINK, loginCode: 'SENTINELCODE', password: 'SENTINEL-pw-1234' }); assert.ok(r.ok, JSON.stringify(r));
+  const last = JSON.parse(projectRow(p).Setup_Timeline_JSON).pop();
+  assert.strictEqual(last.what, 'Owner access restored. Reason: Owner lost the phone', 'the reason is the one that was signed, tidied'); assert.strictEqual(last.who, 'Owner'); assert.ok(Date.parse(last.at));
+  const all = sheetText() + logs.join('\n') + JSON.stringify(r);
+  for (const bad of [LINK, 'SENTINEL-ONE-TIME', 'SENTINELCODE', 'SENTINEL-pw', 'A different reason']) assert.ok(!all.includes(bad), bad);
+  assert.match(adm('adminSetupRestoreDone', { projectId: p }).message, /no restore of owner access was started/i, 'single use');
 });
 
 /* ================= worker view ================= */
