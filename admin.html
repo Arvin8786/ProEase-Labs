@@ -85,6 +85,11 @@
         <article class="metric"><span>Payments needing you</span><strong id="metric-pay-review">—</strong><small>Claims to check, invoices due in a day or overdue</small></article>
         <article class="metric"><span>Visible products</span><strong id="metric-products">—</strong><small>On your public catalogue</small></article>
       </section>
+      <section class="panel product-overview view-hidden" id="product-overview" data-view="overview" aria-labelledby="product-overview-title">
+        <div class="panel-head"><div><span class="section-kicker">ACROSS PRODUCTS</span><h2 id="product-overview-title">Products at a glance</h2><p>Requests, quotations, invoices and setup for each product. Choose one to filter.</p></div><div class="section-tools"><select id="product-overview-filter" aria-label="Filter by product"><option value="">All products</option></select></div></div>
+        <div class="line-table-wrap"><table class="line-table product-overview-table" id="product-overview-table"><caption class="sr-only">Per-product counts</caption><thead></thead><tbody></tbody></table></div>
+        <p class="muted" id="product-overview-note"></p>
+      </section>
       <section class="panel projects-panel" id="projects-panel" data-view="projects" aria-labelledby="projects-title">
         <div class="panel-head"><div><span class="section-kicker">PORTFOLIO</span><h2 id="projects-title">Businesses &amp; projects</h2><p>Open each website, prototype or administrator sign-in from here.</p></div><div class="section-tools"><input id="project-search" type="search" aria-label="Search businesses and projects" placeholder="Search projects"><select id="project-status-filter" aria-label="Filter projects"><option value="">All statuses</option><option>Live</option><option>Prototype</option><option>In progress</option><option>Paused</option><option>Archived</option></select><button class="button primary small" id="new-project" type="button">+ Add project</button></div></div>
         <p class="project-help">Admin links are private to this signed-in console. This directory stores links and project details; never store passwords here. Linked public catalogue items continue to use the Products sheet.</p>
@@ -115,6 +120,7 @@
           <div class="project-fields">
             <label>Paid quotation<select id="setup-quote" required></select></label>
             <label>Project<select id="setup-project"></select></label>
+            <label>Product<select id="setup-product"></select></label>
             <label>Project name<input id="setup-name" maxlength="140" required></label>
             <label>Customer's fill-up form (optional)<select id="setup-intake"></select></label>
             <label>Estimated duration (months)<input id="setup-months" type="number" min="0.5" max="36" step="0.5" value="3" required></label>
@@ -299,7 +305,9 @@
   <script src="./assets/js/customer-lookup.js?v=20261213b"></script>
   <script src="./assets/js/admin.js?v=20261216b"></script>
   <script src="./assets/js/bijak-admin-tab.js?v=20261213e"></script>
+  <script src="./assets/js/connectors.js?v=20261217a"></script>
   <script src="./assets/js/setup-core.js?v=20261216b"></script>
-  <script src="./assets/js/setup.js?v=20261216b"></script>
+  <script src="./assets/js/setup.js?v=20261217a"></script>
+  <script src="./assets/js/registry-ui.js?v=20261217a"></script>
 </body>
 </html>

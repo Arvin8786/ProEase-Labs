@@ -80,7 +80,8 @@ function setupRandomSecret_() {
   for (var i = 0; i < 3; i++) out += Utilities.getUuid().replace(/-/g, '');
   return out.slice(0, 64);
 }
-function setupSecret_() { return String(PropertiesService.getScriptProperties().getProperty('LABS_SIGNING_SECRET') || '').trim(); }
+/** The secret for one product (see regSecret_ in Registry.gs). With no product it is the original single secret. */
+function setupSecret_(product) { return product ? regSecret_(product) : String(PropertiesService.getScriptProperties().getProperty('LABS_SIGNING_SECRET') || '').trim(); }
 function setupFingerprint_(secret) {
   return setupHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'fp:' + secret)).slice(0, 8);
 }
@@ -103,10 +104,10 @@ function setupNonce_() {
  * Builds and signs one token. claims = { scope, companyId } or { scope, labsProjectCode }; already validated.
  * The signature covers the base64url payload text exactly as it is sent.
  */
-function setupMint_(claims) {
-  var secret = setupSecret_();
-  if (secret.length < SETUP_.MIN_SECRET_LENGTH) throw new Error('The ProEase+ signing secret is not set. Use ProEase CMS > ProEase+ setup: set signing secret.');
-  if (SETUP_.SCOPES.indexOf(claims.scope) === -1) throw new Error('Unknown token scope.');
+function setupMint_(claims, product) {
+  var secret = setupSecret_(product);
+  if (secret.length < SETUP_.MIN_SECRET_LENGTH) throw new Error(product && product.connector !== 'proease-plus' ? 'The signing secret for ' + product.name + ' is not set. Use ProEase CMS > Product connector: set signing secret.' : 'The ProEase+ signing secret is not set. Use ProEase CMS > ProEase+ setup: set signing secret.');
+  if (!setupScopeKnown_(claims.scope)) throw new Error('Unknown token scope.');
   var now = Date.now();
   var payload = { scope: claims.scope };
   if (claims.companyId) payload.companyId = claims.companyId; else payload.labsProjectCode = claims.labsProjectCode;
@@ -117,10 +118,11 @@ function setupMint_(claims) {
 }
 
 /** ProEase+ address: the project's own field, else Company_Profile proeaseplus_base_url. https only. */
-function setupBaseUrl_(project) {
+function setupBaseUrl_(project, product) {
   var raw = String(project && project.ProEasePlus_URL || '').trim();
+  if (!raw && product && product.connectorBaseUrl) raw = product.connectorBaseUrl;
   if (!raw) { try { raw = String(getCms_(false).company.proeaseplus_base_url || '').trim(); } catch (ignore) { raw = ''; } }
-  if (!raw) throw new Error('Set the ProEase+ server address first (the project\'s ProEase+ address, or proeaseplus_base_url in Company_Profile).');
+  if (!raw) throw new Error(product && product.connector !== 'proease-plus' ? 'Set the connector address for ' + product.name + ' in the product registry first.' : 'Set the ProEase+ server address first (the project\'s ProEase+ address, the product\'s connector address, or proeaseplus_base_url in Company_Profile).');
   return setupCleanUrl_(raw);
 }
 function setupCleanUrl_(raw) {
@@ -128,6 +130,9 @@ function setupCleanUrl_(raw) {
   if (!m) throw new Error('The ProEase+ address must be a secure https:// link, for example https://proease-plus.onrender.com');
   return m[1] + (m[2] ? m[2].replace(/\/+$/, '') : '');
 }
+
+/** The original ProEase+ scopes, plus labs:entitlements which only the generic-signed connector offers. */
+function setupScopeKnown_(scope) { return SETUP_.SCOPES.indexOf(scope) !== -1 || scope === 'labs:entitlements'; }
 
 function setupRequireOwner_(body) {
   if (body.sessionRole !== 'owner') throw new Error('Only the owner can do this.');
@@ -155,9 +160,13 @@ function setupTemplateKey_(value) {
 function setupToken_(body) {
   setupRequireOwner_(body);
   var scope = String(body.scope || '');
-  if (SETUP_.SCOPES.indexOf(scope) === -1) throw new Error('Unknown token scope.');
+  if (!setupScopeKnown_(scope)) throw new Error('Unknown token scope.');
   var project = setupProject_(body.projectId);
-  var baseUrl = setupBaseUrl_(project);
+  var product = regProductOfProject_(project), conn = regConnector_(product.connector);
+  if (conn.mode !== 'signed-direct') throw new Error(product.name + ' has no connector that supports this action.');
+  if (conn.routes && !Object.keys(conn.routes).some(function (k) { return conn.routes[k].scope === scope; })) throw new Error(product.name + ' does not support this action.');
+  if (!regCan_(product, REG_SCOPE_CAP_[scope])) throw new Error(product.name + ' does not support this action.');
+  var baseUrl = setupBaseUrl_(project, product);
   var code = project.Project_Code, companyId = String(project.ProEasePlus_Company_ID || '');
   var claims = { scope: scope };
   var pending = null, extra = {};
@@ -176,7 +185,7 @@ function setupToken_(body) {
       if (status === 'ready') {
         var problems = setupReadyProblems_(project, setupQuoteFor_(project), setupChecklist_(project), body.checklist);
         if (problems.length) throw new Error('Not ready yet: ' + problems.join(' '));
-        send.status = 'ready'; send.stage = 'Go-live'; pending = 'ready';
+        send.status = 'ready'; send.stage = setupReadyStage_(project); pending = 'ready';
       } else if (status === 'setup') {
         if (project.Setup_Status !== SETUP_.STATUS_READY) throw new Error('This company is not marked ready, so there is nothing to set back.');
         send.status = 'setup'; send.stage = setupStageAfterBack_(project); pending = 'setup';
@@ -190,7 +199,7 @@ function setupToken_(body) {
       if (problem) throw new Error(problem);
     }
   }
-  var minted = setupMint_(claims);
+  var minted = setupMint_(claims, product);
   if (pending) CacheService.getScriptCache().put(setupPendingKey_(code, pending), String(Date.now()), SETUP_.PENDING_SECONDS);
   var out = { ok: true, token: minted.token, expiresAt: minted.expiresAt, expiresIn: minted.expiresIn, scope: scope, companyId: claims.companyId || '', labsProjectCode: code, baseUrl: baseUrl };
   Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
@@ -198,8 +207,17 @@ function setupToken_(body) {
 }
 
 /** Stage a company returns to when it is set back to Setup. */
+/** Stage a company returns to when set back to Setup: the stage just before the first "Ready" stage. */
 function setupStageAfterBack_(project) {
-  return project.Setup_Stage === 'Go-live' || project.Setup_Stage === 'Handover' ? 'Testing with client' : project.Setup_Stage;
+  var rows = regStages_(regProductOfProject_(project)), first = firstFlag_(rows, 'readyGate');
+  if (first < 1) return project.Setup_Stage;
+  var names = rows.map(function (r) { return r.name; });
+  return names.indexOf(project.Setup_Stage) >= first ? names[first - 1] : project.Setup_Stage;
+}
+/** First stage that "Ready for customer" moves a project to (Go-live for ProEase+). */
+function setupReadyStage_(project) {
+  var rows = regStages_(regProductOfProject_(project)), first = firstFlag_(rows, 'readyGate');
+  return first === -1 ? project.Setup_Stage : rows[first].name;
 }
 
 function setupPendingKey_(code, what) { return 'setup_pending_' + code + '_' + what; }
@@ -264,17 +282,21 @@ function setupApplyProblem_(preview, body, nowMs) {
  *  - Go-live and Handover only after "Ready for customer"; and a ready company cannot be moved back before Go-live
  *    until it is set back to Setup. So Ready <=> Go-live or Handover.
  */
-function setupStageProblem_(project, toStage) {
-  var stages = SETUP_.STAGES, to = stages.indexOf(toStage);
+function setupStageProblem_(project, toStage, stageRows) {
+  var rows = stageRows || regStages_(regProductOfProject_(project)), stages = rows.map(function (r) { return r.name; }), to = stages.indexOf(toStage);
   if (to === -1) return 'Unknown stage.';
   if (!project || !project.Project_Code) return 'Approve the project for setup first.';
   if (project.Setup_Stage === toStage) return 'The project is already in ' + toStage + '.';
   var ready = project.Setup_Status === SETUP_.STATUS_READY;
-  if (to >= stages.indexOf('Data import') && !project.ProEasePlus_Company_ID) return 'Create the ProEase+ company before moving to ' + toStage + '.';
-  if (to >= stages.indexOf('Go-live') && !ready) return 'Use "Ready for customer" to reach ' + toStage + '. It checks payment, imports and the owner invite.';
-  if (to < stages.indexOf('Go-live') && ready) return 'This company is marked ready. Set it back to Setup before moving to ' + toStage + '.';
+  // Stages flagged Requires_Company need the account to exist; stages flagged Ready_Gate are reached only through "Ready for customer".
+  var firstCompany = firstFlag_(rows, 'requiresCompany'), firstReady = firstFlag_(rows, 'readyGate');
+  if (firstCompany !== -1 && to >= firstCompany && !project.ProEasePlus_Company_ID) return 'Create the ' + regProductOfProject_(project).name + ' company before moving to ' + toStage + '.';
+  if (firstReady !== -1 && to >= firstReady && !ready) return 'Use "Ready for customer" to reach ' + toStage + '. It checks payment, imports and the owner invite.';
+  if (firstReady !== -1 && to < firstReady && ready) return 'This company is marked ready. Set it back to Setup before moving to ' + toStage + '.';
   return '';
 }
+
+function firstFlag_(rows, key) { for (var i = 0; i < rows.length; i++) if (rows[i][key]) return i; return -1; }
 
 /* ============================== sheet access ============================== */
 
@@ -354,6 +376,11 @@ function setupApprove_(body) {
   var start = normYmd_(body.startDate) || setupToday_();
   var target = normYmd_(body.targetDate) || setupAddMonths_(start, months);
   if (target < start) throw new Error('The target date is before the start date.');
+  // The product this setup is for. Blank keeps the original behaviour (ProEase+); otherwise it must be a known product.
+  var productSlug = slugify_(cleanText_(body.productSlug, 60)) || slugify_(quote.Product_Slug || '');
+  var product = productSlug ? regProducts_().filter(function (p) { return p.slug === productSlug; })[0] : null;
+  if (productSlug && !product) throw new Error('That product is not in the registry. Add it to Product_Registry first.');
+  var stageNames = regStageNames_(product || regProduct_(''));
   var intakeId = cleanText_(body.intakeId, 40).toUpperCase();
   var intake = null;
   if (intakeId) { intake = typeof intakeFind_ === 'function' ? intakeFind_(intakeId) : null; if (!intake) throw new Error('That fill-up form could not be found.'); }
@@ -372,7 +399,7 @@ function setupApprove_(body) {
     var year = setupToday_().slice(0, 4), code = setupNextCode_(all, year), who = setupWho_(body), now = new Date();
     var fields = {
       Project_Code: code, Customer_ID: quote.Customer_ID || (intake && intake.Customer_ID) || '', Quote_ID: quote.Quote_ID, Intake_ID: intakeId,
-      Setup_Status: SETUP_.STATUS_APPROVED, Setup_Stage: SETUP_.STAGES[0], Setup_Months: String(months), Target_Date: "'" + target,
+      Setup_Status: SETUP_.STATUS_APPROVED, Setup_Stage: stageNames[0], Product_Slug: productSlug, Setup_Months: String(months), Target_Date: "'" + target,
       Approved_At: now, Approved_By: who,
       Setup_Checklist_JSON: '[]',
       Setup_Timeline_JSON: JSON.stringify([{ at: now.toISOString(), who: who, what: 'Approved for setup (' + quote.Quote_ID + ', ' + months + ' months, target ' + target + ')' }]),
@@ -387,6 +414,8 @@ function setupApprove_(body) {
     }
   } finally { lock.releaseLock(); }
   var saved = rowObject_(getOrCreateTab_(CONFIG.TAB_PROJECTS, projectHeaders_()), row);
+  // Link the quotation to the project and product (additive columns), so reports group it correctly.
+  updateQuoteFields_(quote.Quote_ID, { Project_ID: saved.Project_ID, Product_Slug: productSlug || quote.Product_Slug || '' });
   return { ok: true, project: saved, message: 'Approved for setup as ' + saved.Project_Code + '.' };
 }
 
@@ -454,10 +483,10 @@ function setupStatusDone_(body) {
   var who = setupWho_(body);
   if (status === 'ready') {
     setupSave_(project, {
-      Setup_Status: SETUP_.STATUS_READY, Setup_Stage: 'Go-live', Ready_At: new Date(), Ready_By: who,
-      Setup_Timeline_JSON: setupEvent_(project, 'Marked ready for customer. Stage: Go-live', who)
+      Setup_Status: SETUP_.STATUS_READY, Setup_Stage: setupReadyStage_(project), Ready_At: new Date(), Ready_By: who,
+      Setup_Timeline_JSON: setupEvent_(project, 'Marked ready for customer. Stage: ' + setupReadyStage_(project), who)
     });
-    return { ok: true, status: 'Ready', stage: 'Go-live', message: 'The customer can now use ProEase+.' };
+    return { ok: true, status: 'Ready', stage: setupReadyStage_(project), message: 'The customer can now use ' + regProductOfProject_(project).name + '.' };
   }
   var back = setupStageAfterBack_(project);
   setupSave_(project, {

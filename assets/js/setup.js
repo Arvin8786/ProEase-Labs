@@ -5,12 +5,21 @@
    details stay in this page's memory and go to ProEase+ only. They are never sent to the sheet script. */
 (function () {
   'use strict';
-  var Core = window.SetupCore, A = null;
+  var Core = window.SetupCore, Conn = window.LabsConnectors, A = null;
+  // The product name shown in wording. 'ProEase+' unless the selected project belongs to another product (see T below).
+  var NAME = 'ProEase+';
   var selected = '', busy = false, templates = {}, templateErrors = {}, previews = {}, picked = {}, summaries = {};
   var MAX_FILE = 5 * 1024 * 1024, MAX_FILES = 10;   // the limits ProEase+ applies
 
   /* ------------------------------ small helpers ------------------------------ */
   function el(id) { return document.getElementById(id); }
+  /** Wording written for ProEase+ names the selected project's product instead. Text only: never ids, routes or property names. */
+  function T(v) { return NAME === 'ProEase+' ? v : String(v).replace(/PROEASE\+/g, NAME.toUpperCase()).replace(/ProEase\+/g, NAME); }
+  function reg() { return S().registry || null; }
+  function panelsOf(p) { return Conn.panels(reg(), p); }
+  function stageRows(p) { return Conn.stagesOf(reg(), p); }
+  function stageNames(p) { var r = stageRows(p); return r ? r.map(function (x) { return x.name; }) : Core.STAGES; }
+  function pname(p) { return Conn.productOf(reg(), p).name; }
   /** h('div', { class: 'x', onclick: fn, disabled: true }, ['text', node]) - text is always set as text, never as HTML. */
   function h(tag, attrs, kids) {
     var n = document.createElement(tag);
@@ -18,13 +27,13 @@
       var v = attrs[k];
       if (v === false || v == null) return;
       if (k === 'class') n.className = v;
-      else if (k === 'text') n.textContent = v;
+      else if (k === 'text') n.textContent = T(v);
       else if (k.indexOf('on') === 0) n.addEventListener(k.slice(2), v);
       else if (k === 'value') n.value = v;
       else if (k === 'checked' || k === 'disabled' || k === 'hidden' || k === 'selected') { if (v) n[k] = true; }
       else n.setAttribute(k, v === true ? '' : v);
     });
-    [].concat(kids == null ? [] : kids).forEach(function (c) { if (c == null || c === false) return; n.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c); });
+    [].concat(kids == null ? [] : kids).forEach(function (c) { if (c == null || c === false) return; n.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(T(String(c))) : c); });
     return n;
   }
   function S() { return A.state; }
@@ -116,6 +125,8 @@
     paid.forEach(function (q) { qs.appendChild(opt(q.Quote_ID, q.Quote_ID + ' · ' + (q.Customer_Company || q.Customer_Name || '') + (q.Total ? ' · ' + q.Total : ''))); });
     var ps = el('setup-project'); ps.textContent = ''; ps.appendChild(opt('', 'Create a new project from the quotation'));
     (S().projects || []).filter(function (p) { return !p.Project_Code && !p.Product_Slug; }).forEach(function (p) { ps.appendChild(opt(p.Project_ID, p.Project_Name)); });
+    var pr = el('setup-product'); pr.textContent = ''; delete pr.dataset.touched; pr.appendChild(opt('', 'ProEase+ (original behaviour)'));
+    ((reg() && reg().products) || []).filter(function (x) { return x.status !== 'retired'; }).forEach(function (x) { pr.appendChild(opt(x.slug, x.name + ' · ' + String(x.type).replace('_', ' '))); });
     if (preProjectId) ps.value = preProjectId;
     el('setup-start').value = Core.ymdKL(new Date()); el('setup-months').value = 3;
     syncApprove(); form.hidden = false; form.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -131,6 +142,10 @@
     intake.value = match;
     var existing = (S().projects || []).filter(function (p) { return p.Project_ID === el('setup-project').value; })[0];
     el('setup-name').value = existing ? existing.Project_Name : (q ? (q.Customer_Company || q.Customer_Name || '') : '');
+    // Pre-select the product the quotation already names (or its enquiry chose), so approving needs no extra step.
+    var guess = q && q.Product_Slug ? q.Product_Slug : '';
+    if (!guess && q && q.Request_Reference) { var en = (S().requests || []).filter(function (r) { return r.Reference === q.Request_Reference; })[0]; var sl = en && String(en.Selected_Product || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); if (sl && ((reg() && reg().products) || []).some(function (x) { return x.slug === sl; })) guess = sl; }
+    if (!el('setup-product').dataset.touched) el('setup-product').value = guess;
     syncTarget();
   }
   function syncTarget() {
@@ -141,7 +156,7 @@
     ev.preventDefault();
     if (!el('setup-quote').value) { status('Choose a paid quotation first.', 'error'); return; }
     run('Approving for setup', function () {
-      return sheet('adminSetupApprove', { quoteId: el('setup-quote').value, projectId: el('setup-project').value, projectName: el('setup-name').value, intakeId: el('setup-intake').value, months: el('setup-months').value, startDate: el('setup-start').value, targetDate: el('setup-target').value });
+      return sheet('adminSetupApprove', { quoteId: el('setup-quote').value, projectId: el('setup-project').value, projectName: el('setup-name').value, intakeId: el('setup-intake').value, months: el('setup-months').value, startDate: el('setup-start').value, targetDate: el('setup-target').value, productSlug: el('setup-product').value });
     }, function (r) { el('setup-approve-form').hidden = true; selected = r.project.Project_ID; A.message(r.message, 'success'); reload(); });
   }
 
@@ -159,18 +174,20 @@
     var box = el('setup-detail'); box.textContent = '';
     var p = project();
     if (!p) { box.appendChild(h('div', { class: 'empty', text: 'Select a project, or approve a paid quotation to start one.' })); return; }
-    var q = quoteOf(p);
+    var q = quoteOf(p), pn = panelsOf(p);
+    NAME = pname(p);
     box.appendChild(h('div', { class: 'project-card-top' }, [h('h3', { text: (p.Project_Name || '') + ' · ' + p.Project_Code }), h('span', { class: 'badge ' + (p.Setup_Status === 'Ready' ? 'live' : p.Setup_Status === 'Setup' ? 'quoted' : 'new'), text: p.Setup_Status || 'Approved' })]));
     box.appendChild(h('div', { class: 'intake-facts' }, [
       fact('Stage', p.Setup_Stage), fact('Target date', day(p.Target_Date) + (p.Setup_Months ? ' (' + p.Setup_Months + ' months)' : '')), fact('Quotation', p.Quote_ID + (q ? ' · ' + (q.Payment_Status || 'unpaid') : '')),
-      fact('Fill-up form', p.Intake_ID), fact('ProEase+ company', p.ProEasePlus_Company_ID || 'Not created yet'), fact('Approved', (p.Approved_By ? p.Approved_By + ', ' : '') + (timeline(p)[0] ? when(timeline(p)[0].at) : ''))
+      fact('Fill-up form', p.Intake_ID), fact('Product', pname(p)), pn.company ? fact('ProEase+ company', p.ProEasePlus_Company_ID || 'Not created yet') : null, fact('Approved', (p.Approved_By ? p.Approved_By + ', ' : '') + (timeline(p)[0] ? when(timeline(p)[0].at) : ''))
     ]));
     box.appendChild(detailsCard(p));
     box.appendChild(stagesCard(p));
-    box.appendChild(companyCard(p));
-    box.appendChild(filesCard(p));
-    box.appendChild(historyCard(p));
-    box.appendChild(readyCard(p, q));
+    if (pn.company) box.appendChild(companyCard(p));
+    if (pn.files) box.appendChild(filesCard(p));
+    if (pn.history) box.appendChild(historyCard(p));
+    if (pn.entitlements) box.appendChild(entitlementsCard(p));
+    if (pn.ready) box.appendChild(readyCard(p, q));
     box.appendChild(timelineCard(p));
   }
 
@@ -189,25 +206,25 @@
     } }, [
       h('label', null, ['Estimated duration (months)', months]), h('label', null, ['Target date', target]),
       h('label', { class: 'wide' }, ['Contact line shown to the customer while setup is in progress', contact]),
-      h('label', { class: 'wide' }, ['ProEase+ server address (blank uses proeaseplus_base_url from Company_Profile)', url]),
+      panelsOf(p).address ? h('label', { class: 'wide' }, ['ProEase+ server address (blank uses the product\'s connector address, then proeaseplus_base_url from Company_Profile)', url]) : null,
       h('button', { class: 'button small ghost', type: 'submit', text: 'Save' })
     ]);
-    return card('Plan', 'Changing the duration moves the target date unless you set the date yourself. The stage, target date and contact line are shown on the customer\'s setup-in-progress screen in ProEase+.', [form]);
+    return card('Plan', 'Changing the duration moves the target date unless you set the date yourself. The stage, target date and contact line are shown on the customer\'s setup-in-progress screen' + (panelsOf(p).ready ? ' in ProEase+' : '') + '.', [form]);
   }
 
   /* --- stages --- */
   function stagesCard(p) {
-    var idx = Core.STAGES.indexOf(p.Setup_Stage);
-    var bar = h('ol', { class: 'setup-stages' }, Core.STAGES.map(function (s, i) { return h('li', { class: i < idx ? 'done' : i === idx ? 'current' : '', text: s }); }));
-    var select = h('select', { 'aria-label': 'Move to stage' }, Core.STAGES.map(function (s) {
-      var why = Core.stageProblem(p, s);
+    var names = stageNames(p), rows = stageRows(p), idx = names.indexOf(p.Setup_Stage), pn = panelsOf(p);
+    var bar = h('ol', { class: 'setup-stages' }, names.map(function (s, i) { return h('li', { class: i < idx ? 'done' : i === idx ? 'current' : '', text: s }); }));
+    var select = h('select', { 'aria-label': 'Move to stage' }, names.map(function (s) {
+      var why = Core.stageProblem(p, s, rows, NAME);
       return h('option', { value: s, text: s + (why && s !== p.Setup_Stage ? ' (not yet)' : ''), disabled: !!why && s !== p.Setup_Stage, title: why || '' });
     }));
     select.value = p.Setup_Stage;
     var note = h('input', { maxlength: '200', placeholder: 'Note (optional)', 'aria-label': 'Note for the timeline' });
-    var hint = h('p', { class: 'muted', text: p.Setup_Status === 'Ready' ? 'This company is ready for the customer. To move back before Go-live, set it back to Setup first.' : 'Data import and later stages need the ProEase+ company. Go-live and Handover are reached with "Ready for customer".' });
+    var hint = h('p', { class: 'muted', text: p.Setup_Status === 'Ready' ? 'This company is ready for the customer. To move back before Go-live, set it back to Setup first.' : (!rows ? 'Data import and later stages need the ProEase+ company. Go-live and Handover are reached with "Ready for customer".' : (pn.company ? 'Stages marked as needing the ProEase+ company wait until it exists. ' : '') + (pn.ready ? 'Stages after the company is ready are reached with "Ready for customer".' : 'Move to any stage you need.')) });
     var go = h('button', { type: 'button', class: 'button small primary', text: 'Move stage', onclick: function () {
-      var why = Core.stageProblem(p, select.value);
+      var why = Core.stageProblem(p, select.value, rows, NAME);
       if (why) { status(why, 'error'); return; }
       run('Moving to ' + select.value, function () { return sheet('adminSetupStage', { projectId: p.Project_ID, stage: select.value, note: note.value }); }, function (r) { A.message(r.message, 'success'); reload(); pushStage(p); });
     } });
@@ -548,6 +565,22 @@
     }, function () { if (then) then(); });
   }
 
+  /* --- entitlements (only for connectors that support set_entitlements) --- */
+  function entitlementsCard(p) {
+    var plans = ((reg() && reg().plans) || []).filter(function (x) { return x.Product_Slug === p.Product_Slug && String(x.Active).toUpperCase() !== 'FALSE'; });
+    var sel = h('select', { 'aria-label': 'Plan' }, [opt('', 'Choose a plan…')].concat(plans.map(function (x) { return opt(x.Plan_ID, x.Plan_Name + (x.Price ? ' · ' + x.Price : '')); })));
+    var out = h('p', { class: 'muted', role: 'status' });
+    var go = h('button', { type: 'button', class: 'button small primary', text: 'Apply plan', onclick: function () {
+      var plan = plans.filter(function (x) { return x.Plan_ID === sel.value; })[0];
+      if (!plan) { status('Choose a plan first.', 'error'); return; }
+      var ents = String(plan.Entitlements || '').split(/[|,;]/).map(function (e) { return e.trim(); }).filter(Boolean);
+      run('Applying the plan', function (onStatus) {
+        return Conn.connectorFor(reg(), p, function (scope, mint, spec) { return plus(p, scope, mint, spec, onStatus); }).setEntitlements({ json: { plan: plan.Plan_ID, seats: plan.Seats ? Number(plan.Seats) : undefined, entitlements: ents } });
+      }, function () { out.textContent = 'Plan ' + plan.Plan_Name + ' applied.'; });
+    } });
+    return card('Plan and access', 'Choose the plan this customer bought. The plan list comes from the Plans tab; the product applies it.', [h('div', { class: 'setup-inline' }, [sel, go]), out, plans.length ? null : h('p', { class: 'muted', text: 'No plans are set up for this product. Add rows to the Plans tab.' })]);
+  }
+
   /* --- timeline --- */
   function timelineCard(p) {
     var items = timeline(p).slice().reverse();
@@ -562,6 +595,7 @@
     el('setup-approve-cancel').addEventListener('click', function () { el('setup-approve-form').hidden = true; });
     el('setup-approve-form').addEventListener('submit', submitApprove);
     el('setup-quote').addEventListener('change', syncApprove);
+    el('setup-product').addEventListener('change', function () { el('setup-product').dataset.touched = '1'; });
     el('setup-project').addEventListener('change', function () { var ex = (S().projects || []).filter(function (p) { return p.Project_ID === el('setup-project').value; })[0]; if (ex) el('setup-name').value = ex.Project_Name; });
     el('setup-months').addEventListener('input', syncTarget); el('setup-start').addEventListener('input', syncTarget);
   });

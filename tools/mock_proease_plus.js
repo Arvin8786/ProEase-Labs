@@ -11,6 +11,8 @@
 const crypto = require('crypto');
 
 const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary'];
+// A generic-signed product accepts one more scope (set entitlements). The ProEase+ mock does not: the real server has no such scope.
+const GENERIC_SCOPES = SCOPES.concat(['labs:entitlements']);
 const PRESETS = ['cafe', 'restaurant', 'hawker', 'grocery', 'supermarket', 'generalRetail', 'generalTrading'];
 const TIERS = ['starter', 'small', 'growing', 'chain'];
 // Ids, labels and key headers as in src/core/bulk/registry.ts (labsTemplates() leaves out payslipHistory and custom sets).
@@ -45,7 +47,7 @@ function create(opts) {
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return err(401, 'This Labs token is not valid.', 'bad_signature');
     let c; try { c = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')); } catch (e) { return err(401, 'This Labs token is not valid.', 'malformed'); }
     const str = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
-    if (!c || typeof c !== 'object' || !SCOPES.includes(c.scope) || !Number.isFinite(c.issuedAt) || !Number.isFinite(c.expiresAt) || !str(c.nonce, 100) || c.nonce.length < 16
+    if (!c || typeof c !== 'object' || !(o.generic ? GENERIC_SCOPES : SCOPES).includes(c.scope) || !Number.isFinite(c.issuedAt) || !Number.isFinite(c.expiresAt) || !str(c.nonce, 100) || c.nonce.length < 16
       || (c.companyId !== undefined && !str(c.companyId, 100)) || (c.labsProjectCode !== undefined && !str(c.labsProjectCode, 60)) || (c.companyId === undefined && c.labsProjectCode === undefined)) return err(401, 'This Labs token is not valid.', 'bad_claims');
     const now = o.now();
     if (c.expiresAt <= now) return err(401, 'This Labs token is not valid.', 'expired');
@@ -193,6 +195,14 @@ function create(opts) {
       const a = auth(h, 'labs:summary', 'required', q); if (a.status) return a;
       const c = a.company, counts = {}; TEMPLATES.forEach(t => { counts[t.id] = Object.keys((S.data[c.id] || {})[t.id] || {}).length; });
       return reply(200, { companyId: c.id, labsProjectCode: c.labsProjectCode, name: c.businessName, status: c.status, stage: c.stage, expectedDate: c.expectedDate, contactLine: c.contactLine, plan: c.plan, country: c.country, plannedBranches: c.plannedBranches, createdAt: c.createdAt, readyAt: null, counts, history: c.history.slice(-50).reverse() });
+    }
+    if (o.generic && M === 'POST' && P === '/api/labs/entitlements') {
+      const a = auth(h, 'labs:entitlements', 'required', q, req.json); if (a.status) return a;
+      const b = req.json || {};
+      if (typeof b.plan !== 'string' || !/^[a-z0-9\-]{1,40}$/.test(b.plan)) return err(400, 'Send a plan id.');
+      if (!Array.isArray(b.entitlements) || b.entitlements.some(e => typeof e !== 'string')) return err(400, 'Entitlements must be a list of names.');
+      a.company.plan = b.plan; a.company.entitlements = b.entitlements.slice(); if (b.seats != null) a.company.seats = b.seats;
+      return reply(200, { companyId: a.companyId, plan: b.plan, entitlements: a.company.entitlements });
     }
     return err(404, 'No such route.');
   }

@@ -236,6 +236,7 @@ t('request: a template download is read as a file and sent only to the ProEase+ 
 /* ---------- parity with Setup.gs ---------- */
 const ctx = { console, Date, JSON, Math, Number, String, Array, Object, isFinite, isNaN, Error, RegExp, parseInt, Utilities: {}, PropertiesService: {}, SpreadsheetApp: {}, CacheService: {}, LockService: {} };
 vm.createContext(ctx); vm.runInContext(fs.readFileSync(__dirname + '/../apps-script/Setup.gs', 'utf8'), ctx, { filename: 'Setup.gs' });
+vm.runInContext("function regProductOfProject_(){ return { name: 'ProEase+' }; } function regStages_(){ return " + JSON.stringify(Core.STAGES.map((n, i) => ({ name: n, requiresCompany: i >= 3, readyGate: i >= 5 }))) + "; }", ctx); // the registry lookup is Registry.gs; parity here is the rule itself
 vm.runInContext("function addDaysYmd_(y, d) { return new Date(new Date(y + 'T12:00:00+08:00').getTime() + d * 86400000).toISOString().slice(0, 10); }", ctx); // from Code.gs; Setup.gs uses it
 const srv = c => vm.runInContext(c, ctx);
 t('target dates: browser and server add months the same way', () => {
@@ -253,6 +254,19 @@ t('stage rules: browser and server agree on every combination', () => {
     assert.strictEqual(Core.stageProblem(p, to), f(p, to), JSON.stringify([p, to])); n++;
   }
   assert.strictEqual(n, 672);
+});
+t('stage rules with another product\'s stage rows: browser and server agree, and no flags means free movement', () => {
+  const f = srv('setupStageProblem_'); let n = 0;
+  const lists = [
+    [{ name: 'Approved' }, { name: 'Discovery' }, { name: 'Build' }, { name: 'Delivery' }].map(r => ({ requiresCompany: false, readyGate: false, ...r })),
+    [{ name: 'A', requiresCompany: false, readyGate: false }, { name: 'B', requiresCompany: true, readyGate: false }, { name: 'C', requiresCompany: true, readyGate: true }]
+  ];
+  for (const rows of lists) for (const company of ['', 'c1']) for (const status of ['Approved', 'Setup', 'Ready']) for (const stage of rows.map(r => r.name)) for (const to of rows.map(r => r.name).concat(['Nope'])) {
+    const p = { Project_Code: 'PRJ-1', ProEasePlus_Company_ID: company, Setup_Stage: stage, Setup_Status: status };
+    assert.strictEqual(Core.stageProblem(p, to, rows), f(p, to, rows), JSON.stringify([p, to])); n++;
+  }
+  assert.ok(n > 60);
+  assert.strictEqual(Core.stageProblem({ Project_Code: 'P', Setup_Stage: 'Approved', Setup_Status: 'Approved' }, 'Delivery', lists[0]), '', 'a custom build moves freely');
 });
 t('ready rules: browser and server agree on every combination', () => {
   const f = srv('setupReadyProblems_'); let n = 0;

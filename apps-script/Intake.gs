@@ -344,6 +344,8 @@ function intakeProductsOf_(rec) { return intakeList_(rec.Products).map(slugify_)
 function intakeKnownProducts_(fresh) {
   var known = {};
   (getCms_(!!fresh).products || []).forEach(function (p) { if (p.Slug) known[slugify_(p.Slug)] = p.Product_Name || p.Slug; });
+  // Products added in Product_Registry (even ones not on the public catalogue) can be chosen on an intake form too.
+  if (typeof regProducts_ === 'function') regProducts_().forEach(function (p) { if (p.slug && !known[p.slug]) known[p.slug] = p.name || p.slug; });
   sheetObjects_(CONFIG.TAB_PROJECTS, 2000).forEach(function (p) {
     var slug = slugify_(p.Product_Slug || p.Project_ID || '');
     if (slug && !known[slug]) known[slug] = p.Project_Name || slug;

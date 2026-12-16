@@ -280,11 +280,14 @@ function adminAction_(body) {
       // Customer setup: import log (counts, dates and outcomes only) and the fixed lists the console shows.
       setupImports: body.sessionRole === 'owner' && typeof setupImportRows_ === 'function' ? setupImportRows_() : [],
       setupStages: typeof SETUP_ !== 'undefined' ? SETUP_.STAGES : [],
+      registry: typeof regAdminData_ === 'function' ? regAdminData_(body.sessionRole === 'owner') : null,
       setupFileStatuses: typeof SETUP_ !== 'undefined' ? SETUP_.FILE_STATUSES : []
     };
   }
   if (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return intakeAdminAction_(body);
   if (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return bijakAdminAction_(body);
+  if (typeof REG_ !== 'undefined' && REG_.ADMIN_ACTIONS.indexOf(body.action) !== -1) return regAdminAction_(body);
+  if (body.action === 'adminOverview') return { ok: true, overview: regOverview_(String(body.product || '')) };
   if (typeof SETUP_ADMIN_ACTIONS_ !== 'undefined' && SETUP_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return setupAdminAction_(body);
   if (body.action === 'adminProjectSave') return saveProject_(body.project || {});
   if (body.action === 'adminUserSave') return saveWorker_(body.user || {});
@@ -454,7 +457,7 @@ function addManualEnquiry_(input, body) {
 function projectHeaders_() { return typeof SETUP_PROJECT_HEADERS_ !== 'undefined' ? SEED.projectHeaders.concat(SETUP_PROJECT_HEADERS_) : SEED.projectHeaders; }
 function enquiryHeaders_() { return SEED.enquiryHeaders.indexOf('Customer_ID') === -1 ? SEED.enquiryHeaders.concat(['Customer_ID']) : SEED.enquiryHeaders; }
 function quoteHeaders_() {
-  return SEED.quoteHeaders.concat(['Customer_ID', 'Due_Date'].filter(function (h) { return SEED.quoteHeaders.indexOf(h) === -1; }));
+  return SEED.quoteHeaders.concat(['Customer_ID', 'Due_Date', 'Project_ID', 'Product_Slug'].filter(function (h) { return SEED.quoteHeaders.indexOf(h) === -1; }));
 }
 
 function saveQuote_(input) {
@@ -485,6 +488,9 @@ function saveQuote_(input) {
   var quote = {
     Quote_ID: id,
     Request_Reference: cleanText_(input.requestReference, 100),
+    // Which product and project this quotation is for. Blank is allowed: it is then worked out from the enquiry.
+    Product_Slug: slugify_(cleanText_(input.productSlug, 60)),
+    Project_ID: cleanText_(input.projectId, 100),
     Created_At: new Date(),
     Customer_Name: cleanText_(input.customerName, 120),
     Customer_Company: cleanText_(input.customerCompany, 160),
@@ -532,6 +538,8 @@ function saveQuote_(input) {
     quote.Status = changed ? 'Draft' : (existingQuote.Status || 'Draft');
     quote.Sent_At = changed ? '' : (existingQuote.Sent_At || '');
     quote.Customer_ID = existingQuote.Customer_ID || '';
+    if (!quote.Product_Slug) quote.Product_Slug = existingQuote.Product_Slug || '';
+    if (!quote.Project_ID) quote.Project_ID = existingQuote.Project_ID || '';
   }
   if (typeof syncCustomer_ === 'function') {
     var customerId = syncCustomer_({ customerId: cleanText_(input.customerId, 40) || quote.Customer_ID, name: quote.Customer_Name, company: quote.Customer_Company,
@@ -605,17 +613,7 @@ function payLinkNote_(quote, type) {
   try { return '\n\nReview and accept this quotation online (then get your invoice and pay):\n' + adminPayLink_(quote.Quote_ID).link; } catch (ignore) { return ''; }
 }
 
-function sheetObjects_(tabName, limit) {
-  var sheet = ss_().getSheetByName(tabName);
-  if (!sheet || sheet.getLastRow() < 2) return [];
-  var values = sheet.getDataRange().getDisplayValues();
-  var headers = values.shift().map(function (h) { return String(h).trim(); });
-  return values.slice(-limit).reverse().map(function (row) {
-    var item = {};
-    headers.forEach(function (h, i) { if (h) item[h] = row[i] == null ? '' : row[i]; });
-    return item;
-  });
-}
+
 
 /** Keep a central project directory seeded from the product catalogue, without replacing edits. */
 function syncProjectDirectory_() {
@@ -625,7 +623,8 @@ function syncProjectDirectory_() {
   var values = productSheet.getDataRange().getDisplayValues();
   var headers = values.shift().map(function (h) { return String(h).trim(); });
   var known = {};
-  sheetObjects_(CONFIG.TAB_PROJECTS, 10000).forEach(function (p) { if (p.Product_Slug) known[String(p.Product_Slug)] = true; });
+  // Customer setup projects (they have a Project_Code) also carry a Product_Slug; only directory rows count here.
+  sheetObjects_(CONFIG.TAB_PROJECTS, 10000).forEach(function (p) { if (p.Product_Slug && !p.Project_Code) known[String(p.Product_Slug)] = true; });
   values.forEach(function (row) {
     var p = {};
     headers.forEach(function (h, i) { if (h) p[h] = String(row[i] || '').trim(); });
@@ -694,65 +693,19 @@ function syncProjectProduct_(project) {
   if (visibleCol) sheet.getRange(row, visibleCol).setValue(project.Public_Listing);
 }
 
-function appendObject_(sheet, obj) {
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-  sheet.appendRow(headers.map(function (h) { var v = obj[h]; return v instanceof Date ? v : safeCell_(v); }));
-}
 
-function writeObjectRow_(sheet, rowNumber, obj) {
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-  var existing = sheet.getRange(rowNumber, 1, 1, headers.length).getValues()[0];
-  sheet.getRange(rowNumber, 1, 1, headers.length).setValues([headers.map(function (h, i) {
-    if (!Object.prototype.hasOwnProperty.call(obj, h)) return existing[i];
-    var v = obj[h]; return v instanceof Date ? v : safeCell_(v);
-  })]);
-}
 
-function findQuote_(id) {
-  var sheet = ss_().getSheetByName(CONFIG.TAB_QUOTES);
-  if (!sheet) return null;
-  var row = findRowByValue_(sheet, 'Quote_ID', id);
-  if (!row) return null;
-  return rowObject_(sheet, row);
-}
 
-function findRowByValue_(sheet, columnName, value) {
-  if (sheet.getLastRow() < 2) return 0;
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-  var column = headers.indexOf(columnName) + 1;
-  if (!column) return 0;
-  var cells = sheet.getRange(2, column, sheet.getLastRow() - 1, 1).getDisplayValues();
-  for (var i = 0; i < cells.length; i++) if (String(cells[i][0]) === String(value)) return i + 2;
-  return 0;
-}
 
-function rowObject_(sheet, rowNumber) {
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-  var values = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-  var result = {};
-  headers.forEach(function (h, i) { if (h) result[h] = values[i]; });
-  return result;
-}
 
-function updateQuoteFields_(id, fields) {
-  var sheet = ss_().getSheetByName(CONFIG.TAB_QUOTES), row = findRowByValue_(sheet, 'Quote_ID', id);
-  if (!row) return;
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-  Object.keys(fields).forEach(function (key) {
-    var col = headers.indexOf(key) + 1;
-    if (col) sheet.getRange(row, col).setValue(fields[key]);
-  });
-}
 
-function setRequestStatus_(reference, status) {
-  var sheet = ss_().getSheetByName(CONFIG.TAB_ENQUIRIES);
-  if (!sheet) return;
-  var row = findRowByValue_(sheet, 'Reference', reference);
-  if (!row) return;
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
-  var col = headers.indexOf('Status') + 1;
-  if (col) sheet.getRange(row, col).setValue(status);
-}
+
+
+
+
+
+
+
 
 function passwordHash_(value, salt) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + value, Utilities.Charset.UTF_8));
@@ -879,6 +832,8 @@ function onOpen() {
     .addSeparator()
     .addItem('ProEase+ setup: set signing secret', 'configureSigningSecret')
     .addItem('ProEase+ setup: check signing secret', 'checkSigningSecret')
+    .addItem('Product connector: set signing secret', 'configureProductSecret')
+    .addItem('Product connector: check secrets', 'checkProductSecrets')
     .addToUi();
 }
 
@@ -952,6 +907,7 @@ function setupSheets() {
   enquiries.getRange(2, 1, 1000, 1).setNumberFormat('yyyy-mm-dd hh:mm:ss');
   if (typeof setupIntakeTabs_ === 'function') setupIntakeTabs_();
   if (typeof setupSetupTabs_ === 'function') setupSetupTabs_();
+  if (typeof regSetup_ === 'function') regSetup_();
 
   // Billing settings and the payment ledger, then the customer list from existing records.
   if (companyKeys.indexOf('invoice_due_days') === -1) {
@@ -1014,28 +970,9 @@ function previewJson() {
 
 /* ============================== HELPERS ============================== */
 
-function ss_() {
-  return CONFIG.SPREADSHEET_ID ? SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID) : SpreadsheetApp.getActiveSpreadsheet();
-}
 
-function getOrCreateTab_(name, headers) {
-  var ss = ss_();
-  var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers])
-      .setFontWeight('bold').setBackground('#1e1b4b').setFontColor('#ffffff');
-    sheet.setFrozenRows(1);
-  } else {
-    // Append any missing headers (never removes or reorders yours).
-    var existing = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0];
-    var missing = headers.filter(function (h) { return existing.indexOf(h) === -1; });
-    if (missing.length) {
-      sheet.getRange(1, existing.length + 1, 1, missing.length).setValues([missing])
-        .setFontWeight('bold').setBackground('#1e1b4b').setFontColor('#ffffff');
-    }
-  }
-  return sheet;
-}
+
+
 
 function parseBody_(e) {
   if (e && e.postData && e.postData.contents) {
