@@ -496,7 +496,7 @@ function setupRecord_(body) {
     counts = { add: pv.add, overwrite: pv.overwrite, errors: pv.errors, warnings: pv.warnings };
     if (pv.warnings > 0 && body.confirmWarnings === true) confirmed.push('warnings');
     if (pv.overwrite > 0 && body.confirmOverwrite === true) confirmed.push('overwrite');
-    outcome = applied ? 'Applied' : 'Apply failed';
+    outcome = applied ? 'Applied' : (String(body.outcome || '') === 'unknown' ? 'Apply result unknown' : 'Apply failed');
     if (applied) { row.status = 'Imported'; row.importedAt = today; row.lastImport = { add: pv.add, overwrite: pv.overwrite, at: now.toISOString() }; }
     delete row.preview;   // a new preview is needed before the next apply
   }

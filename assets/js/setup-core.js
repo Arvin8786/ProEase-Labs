@@ -33,6 +33,14 @@
 
   function num(v) { var n = Math.floor(Number(v)); return isFinite(n) && n >= 0 ? n : 0; }
   function text(v) { return String(v == null ? '' : v).trim(); }
+  /** Same rule as setupAddMonths_ in Setup.gs: whole months keep the day (or the month's last day), a half month is 15 days. */
+  function addMonths(ymd, months) {
+    var p = String(ymd).split('-').map(Number), whole = Math.floor(months), extra = Math.round((months - whole) * 30);
+    var total = p[1] - 1 + whole, year = p[0] + Math.floor(total / 12), month = ((total % 12) + 12) % 12;
+    var day = Math.min(p[2], new Date(Date.UTC(year, month + 1, 0)).getUTCDate());
+    var out = year + '-' + ('0' + (month + 1)).slice(-2) + '-' + ('0' + day).slice(-2);
+    return extra ? new Date(new Date(out + 'T12:00:00Z').getTime() + extra * 86400000).toISOString().slice(0, 10) : out;
+  }
   function ymdKL(d) { return new Date(d.getTime() + 8 * 3600000).toISOString().slice(0, 10); }
 
   /* ------------------------------ stage, ready and apply rules ------------------------------
@@ -200,6 +208,17 @@
   /* ------------------------------ talking to ProEase+ ------------------------------ */
 
   function ApiError(message, info) { var e = new Error(message); e.name = 'ApiError'; Object.keys(info || {}).forEach(function (k) { e[k] = info[k]; }); return e; }
+  /** Where to download one template. The token is only ever sent to the ProEase+ address itself, never to another site. */
+  function templateUrl(base, tpl) {
+    var root_ = new URL(String(base).replace(/\/+$/, '') + '/'), u;
+    try { u = new URL(tpl.url || joinUrl(base, API.templates + '/' + encodeURIComponent(tpl.key)), root_); } catch (e) { throw new Error('That template link is not valid.'); }
+    if (u.origin !== root_.origin) throw new Error('That template is hosted on another site, so the signed token will not be sent there. Ask for a link on the ProEase+ server.');
+    return u.href;
+  }
+  function safeFilename(name, fallback) {
+    var n = String(name || '').replace(/[\\\/:*?"<>|\u0000-\u001F]/g, '_').replace(/^\.+/, '').trim().slice(0, 100);
+    return n || fallback;
+  }
   function joinUrl(base, path) { return String(base || '').replace(/\/+$/, '') + (String(path).charAt(0) === '/' ? '' : '/') + path; }
   function setT(f, ms) { return root.setTimeout(f, ms); }
   function clearT(id) { return root.clearTimeout(id); }
@@ -238,7 +257,7 @@
     if (status === 409) return m || 'ProEase+ says this already exists.';
     if (status === 413) return 'ProEase+ refused the file because it is too large.';
     if (status === 429) return 'ProEase+ is limiting requests. Wait a minute and try again.';
-    if (status >= 500) return 'ProEase+ had a problem' + (m ? ' (' + m + ')' : ' (HTTP ' + status + ')') + '. Nothing was changed on the Labs side. Try again shortly.';
+    if (status >= 500) return 'ProEase+ had a problem' + (m ? ' (' + m + ')' : ' (HTTP ' + status + ')') + '. Try again shortly.';
     return m || 'ProEase+ refused the request (HTTP ' + status + ').';
   }
 
@@ -258,10 +277,10 @@
       var ctl = typeof AbortController === 'function' ? new AbortController() : null;
       var timer = null;
       if (ctl) { init.signal = ctl.signal; timer = (spec.setTimeout || setT)(function () { ctl.abort(); }, spec.timeoutMs || 120000); }
-      return f(joinUrl(spec.base, spec.path), init).then(function (res) {
+      return f(spec.url || joinUrl(spec.base, spec.path), init).then(function (res) {
         if (timer) (spec.clearTimeout || clearT)(timer);
         var type = res.headers && res.headers.get ? String(res.headers.get('content-type') || '') : '';
-        var read = /json/i.test(type) ? res.json() : res.text().then(function (t) { try { return JSON.parse(t); } catch (e) { return { message: '' }; } });
+        var read = spec.blob && res.ok ? res.blob() : /json/i.test(type) ? res.json() : res.text().then(function (t) { try { return JSON.parse(t); } catch (e) { return { message: '' }; } });
         return read.catch(function () { return {}; }).then(function (data) {
           if (res.ok) return { status: res.status, data: data };
           throw ApiError(friendly(res.status, data), { status: res.status, data: data });
@@ -288,7 +307,7 @@
     stageProblem: stageProblem, readyProblems: readyProblems, applyGate: applyGate,
     normaliseTemplates: normaliseTemplates, summarisePreview: summarisePreview, errorReportCsv: errorReportCsv,
     prefillCompany: prefillCompany, buildCompanyPayload: buildCompanyPayload, companyProblems: companyProblems, companyIdFrom: companyIdFrom,
-    wake: wake, forgetAwake: forgetAwake, request: request, joinUrl: joinUrl, ymdKL: ymdKL
+    wake: wake, forgetAwake: forgetAwake, request: request, joinUrl: joinUrl, ymdKL: ymdKL, templateUrl: templateUrl, safeFilename: safeFilename, addMonths: addMonths
   };
   if (typeof module === 'object' && module.exports) module.exports = Core; else root.SetupCore = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

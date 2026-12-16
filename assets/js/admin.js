@@ -114,6 +114,7 @@
       state.customers = data.customers || [];
       state.intakeRequests = data.intakeRequests || [];
       state.intakeQuestions = data.intakeQuestions || [];
+      state.setupImports = data.setupImports || [];
       state.inquiryCategories = data.inquiryCategories || [];
       state.enquiryChannels = data.enquiryChannels || [];
       state.company = data.company || {};
@@ -138,6 +139,7 @@
       attachLookups();
       showView(state.view || sessionStorage.getItem('proease_admin_view') || 'overview');
       setSyncStatus('Database synced successfully.');
+      document.dispatchEvent(new CustomEvent('proease:data'));
       if (state.role === 'owner' && state.adminVersion < 2) showMessage('Database synced. Update the sheet script to enable website feature pricing, request status updates, invoices and receipts.', 'error');
       else if (message.hidden) showMessage('Database synced successfully.', 'success');
     }).catch(function (err) {
@@ -183,7 +185,17 @@
       if (project.Notes) { var note = document.createElement('p'); note.className = 'project-note'; note.textContent = project.Notes; card.appendChild(note); }
       var actions = document.createElement('div'); actions.className = 'project-card-actions';
       var edit = document.createElement('button'); edit.type = 'button'; edit.className = 'button ghost small'; edit.textContent = 'Edit';
-      if (owner) { edit.addEventListener('click', function () { editProject(project); }); actions.appendChild(edit); card.appendChild(actions); }
+      if (owner) {
+        edit.addEventListener('click', function () { editProject(project); }); actions.appendChild(edit);
+        // Customer setup lives in its own tab. Directory entries seeded from the product catalogue are not customer projects.
+        if (project.Project_Code || !project.Product_Slug) {
+          var setup = document.createElement('button'); setup.type = 'button'; setup.className = 'button ghost small';
+          setup.textContent = project.Project_Code ? 'Setup · ' + project.Project_Code : 'Approve for setup';
+          setup.addEventListener('click', function () { if (window.ProEaseSetup) window.ProEaseSetup.open(project.Project_ID); });
+          actions.appendChild(setup);
+        }
+        card.appendChild(actions);
+      }
       wrap.appendChild(card);
     });
   }
@@ -884,13 +896,13 @@
     document.querySelectorAll('[data-view]').forEach(function (el) { el.classList.toggle('view-hidden', el.getAttribute('data-view') !== view); });
     document.querySelectorAll('.admin-nav-link').forEach(function (item) { item.classList.toggle('active', item.getAttribute('data-view-link') === view); });
     var f = document.querySelector('.console-foot'); if (f) f.classList.toggle('view-hidden', view !== 'quotations');
-    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'], intake: ['New project requests', 'Send intake forms and read the answers.'], bijak: ['BijakLearn Junior', 'The BijakLearn Junior admin console.'] }[view];
+    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'], intake: ['New project requests', 'Send intake forms and read the answers.'], setup: ['Customer setup', 'Approve, set up and hand over a paying customer.'], bijak: ['BijakLearn Junior', 'The BijakLearn Junior admin console.'] }[view];
     if (T) { document.getElementById('page-title').textContent = T[0]; document.getElementById('page-sub').textContent = T[1]; }
     window.scrollTo(0, 0);
     document.dispatchEvent(new CustomEvent('proease:view', { detail: { view: view } }));
   }
-  // Used by assets/js/bijak-admin-tab.js (BijakLearn Junior tab). Owner-only actions are also checked on the server.
-  window.ProEaseAdmin = { post: post, isOwner: function () { return state.role === 'owner'; } };
+  // Used by assets/js/bijak-admin-tab.js and assets/js/setup.js. Owner-only actions are also checked on the server.
+  window.ProEaseAdmin = { post: post, isOwner: function () { return state.role === 'owner'; }, state: state, reload: loadData, message: showMessage, showView: showView };
 
   /* ---------------- customer name lookup in forms ---------------- */
   function setVal(id, v) { var el = document.getElementById(id); if (el && v != null && v !== '') el.value = v; }

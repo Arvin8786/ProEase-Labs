@@ -140,10 +140,33 @@ t('request: a dead server stops at the wake step, before any token is sent', asy
   assert.ok(sent.every(i => !(i.headers && i.headers.Authorization)), 'the token was never sent to a server that is not up');
 });
 
+/* ---------- template links ---------- */
+t('template links: relative and same-site links work; another site never receives the token', () => {
+  assert.strictEqual(Core.templateUrl('https://p.example.com/', { key: 'staff list' }), 'https://p.example.com/api/labs/templates/staff%20list');
+  assert.strictEqual(Core.templateUrl('https://p.example.com', { key: 'x', url: '/files/x.xlsx' }), 'https://p.example.com/files/x.xlsx');
+  assert.strictEqual(Core.templateUrl('https://p.example.com', { key: 'x', url: 'https://p.example.com/dl?x=1' }), 'https://p.example.com/dl?x=1');
+  for (const url of ['https://evil.example.net/x.xlsx', '//evil.example.net/x.xlsx', 'https://p.example.com.evil.net/x', 'https://user@evil.net/x']) assert.throws(() => Core.templateUrl('https://p.example.com', { key: 'x', url }), /another site/);
+  assert.strictEqual(Core.safeFilename('../../etc/pass:wd?.xlsx', 'x.xlsx'), '_.._etc_pass_wd_.xlsx');
+  assert.strictEqual(Core.safeFilename('', 'fallback.xlsx'), 'fallback.xlsx'); assert.strictEqual(Core.safeFilename('...', 'f.xlsx'), 'f.xlsx');
+  assert.ok(!/[\\\/:*?"<>|]/.test(Core.safeFilename('a/b\\c:d*e?f"g<h>i|j', 'x')));
+});
+t('request: a template download is read as a file and sent only to the ProEase+ address', async () => {
+  Core.forgetAwake(); const blob = new Blob(['xlsx-bytes']);
+  const m = mk(() => ({ ok: true, status: 200, headers: { get: () => 'application/octet-stream' }, blob: async () => blob }));
+  const r = await Core.request(m.spec({ url: Core.templateUrl('https://p.example.com', { key: 'staff' }), blob: true }));
+  assert.strictEqual(r.data, blob); assert.strictEqual(m.calls[1].url, 'https://p.example.com/api/labs/templates/staff');
+});
+
 /* ---------- parity with Setup.gs ---------- */
 const ctx = { console, Date, JSON, Math, Number, String, Array, Object, isFinite, isNaN, Error, RegExp, parseInt, Utilities: {}, PropertiesService: {}, SpreadsheetApp: {}, CacheService: {}, LockService: {} };
 vm.createContext(ctx); vm.runInContext(fs.readFileSync(__dirname + '/../apps-script/Setup.gs', 'utf8'), ctx, { filename: 'Setup.gs' });
+vm.runInContext("function addDaysYmd_(y, d) { return new Date(new Date(y + 'T12:00:00+08:00').getTime() + d * 86400000).toISOString().slice(0, 10); }", ctx); // from Code.gs; Setup.gs uses it
 const srv = c => vm.runInContext(c, ctx);
+t('target dates: browser and server add months the same way', () => {
+  const f = srv('setupAddMonths_'); let n = 0;
+  for (const d of ['2026-01-31', '2028-01-31', '2026-11-30', '2026-12-16', '2027-02-28', '2026-05-31']) for (const m of [0.5, 1, 1.5, 2, 3, 6, 12, 24, 36]) { assert.strictEqual(Core.addMonths(d, m), f(d, m), d + ' + ' + m); n++; }
+  assert.strictEqual(n, 54);
+});
 t('the stage lists are the same in the browser and on the server', () => {
   assert.deepStrictEqual(Array.from(srv('SETUP_.STAGES')), Core.STAGES); assert.deepStrictEqual(Array.from(srv('SETUP_.FILE_STATUSES')), Core.FILE_STATUSES);
 });

@@ -25,6 +25,29 @@ Replace the placeholder contact details (`whatsapp_number`, `contact_email`, soc
 - The owner manages assigned worker emails and temporary codes in the console. `Internal_Users` stores only salted password hashes and account metadata; keep the sheet private. Worker access is enforced by the Apps Script server, not just hidden buttons.
 - The local bundled fallback is not used to render the website. Product details, prices, checkout links, and prototype links come from the Google Sheet.
 
+## Customer setup (ProEase+ master files)
+Labs is where customer setup is run. The **Customer setup** tab (owner only) takes a paid quotation to a customer who can sign in to ProEase+.
+
+**Flow**
+1. **Approve for setup** (paid quotations only): gives the project a code `PRJ-YYYY-NNN`, your estimated duration in months and a target date (editable), and starts it at stage *Approved*. Stages: Approved, Kickoff, Configuring, Data import, Testing with client, Go-live, Handover. You move the stage; *Data import* and later need the ProEase+ company, and *Go-live*/*Handover* are only reached with **Ready for customer**.
+2. **Create ProEase+ company**: the form is filled from the fill-up form answers and the quotation, you edit it, and the browser calls `POST /api/labs/company` directly. Labs stores only the returned company ID (`ProEasePlus_Company_ID`) and sets status *Setup*.
+3. **Master files**: *Load blank templates* lists `GET /api/labs/templates` (always the current app version); download them and send them to the customer yourself. The checklist per template has the statuses Not sent, Sent, Received, Previewed, Imported, Checked, with dates and a note. Choose a filled file, **Preview** (rows to add, rows to overwrite, errors, warnings, plus a downloadable error report), then **Apply**. Apply stays locked while there are errors, until warnings are ticked as read, and until an overwrite is explicitly confirmed. The sheet script also refuses to issue an apply token without a recorded clean or confirmed preview of that file from the last hour.
+4. **Ready for customer**: tick payment confirmed, master files imported, owner invited. The server re-checks the quotation is Paid and that a file really was imported, the browser calls `POST /api/labs/company/status` with `ready`, and the project moves to Go-live with a timeline entry. **Set back to Setup** reverses it. Until then the customer sees the setup-in-progress screen.
+
+**What is stored where.** Master files, rows, error text, file names and company details go from the browser to ProEase+ only; the Apps Script never sees them and never writes them to the sheet, Drive or logs. The sheet keeps the project code, stage, target date, company ID, the checklist (status, dates, a short note), the timeline, and the `Setup_Imports` log (counts, outcome, who, when). Do not type customer data in the checklist note.
+
+**LABS_SIGNING_SECRET (one-time step)**
+1. Sheet menu **ProEase CMS > ProEase+ setup: set signing secret**. Paste a secret of 32+ characters, or leave it empty to generate one (shown once). It is saved in Script Properties only.
+2. Set the same value as the `LABS_SIGNING_SECRET` environment variable on the ProEase+ server (Render > Environment) and redeploy it.
+3. **ProEase+ setup: check signing secret** shows a fingerprint (not the secret); the server should show the same one.
+4. Set the server address: per project in the Setup tab, or one row `proeaseplus_base_url` in `Company_Profile` (that tab is public, so only put the public app URL there). It must be `https://`.
+
+**Redeploy the Apps Script.** Add `Setup.gs` and the updated `Code.gs` to the project, run *Set up / repair tabs* (adds the new `Project_Links` columns and the `Setup_Imports` tab without touching existing rows), then *Deploy > Manage deployments > Edit > New version*. Also reload the published site (the asset URLs carry a new `?v=`).
+
+**Token contract (what ProEase+ must verify).** The owner-only action `adminSetupToken` mints a JWT (HS256) valid 10 minutes for one project and one scope, sent as `Authorization: Bearer <token>`. Header `{"alg":"HS256","typ":"JWT"}`; claims `iss:"proease-labs"`, `aud:"proease-plus"`, `sub`/`company` (ProEase+ company ID; the project code before the company exists), `project`, `scope`, `template` (import scopes only), `iat`, `exp` (= iat + 600), `jti`. Scopes: `company.create`, `company.status`, `templates.read`, `import.preview`, `import.apply`. Workers cannot mint tokens. Routes the console calls: `GET /api/labs/templates`, `POST /api/labs/company` (JSON with `externalRef` = project code, so a retry can be recognised; answer 409 with the existing `companyId`), `POST /api/labs/company/status` (`{companyId, status:"ready"|"setup"}`), `POST /api/labs/import/preview` and `/apply` (multipart `companyId`, `template`, `file`; apply also `confirmWarnings`, `confirmOverwrite`). ProEase+ must allow CORS from the Labs site with the `Authorization` header. The exact response shapes are read defensively; see the top of `assets/js/setup-core.js`.
+
+**The Render server sleeps.** On Render's free plan the ProEase+ server stops after about 15 minutes without traffic. The first call can take about a minute. The console wakes it first ("Waking the ProEase+ server, this can take about a minute"), gives up after about 100 seconds and offers **Retry** (a fresh token each time). Create, apply and status calls are never repeated automatically.
+
 ## Hosting
 The project is a static site with the repository root as its publish directory and no build command. Set the Apps Script URL in `assets/js/config.js` before publishing.
 
