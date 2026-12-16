@@ -11,15 +11,14 @@
  *    preview, apply). Master files, rows, error text and company details NEVER pass through this script and
  *    are never written to the sheet, Drive or logs.
  *
- * Token (JWT, HS256, 10 minutes) - the contract the ProEase+ /api/labs/... routes verify:
- *   header   { "alg": "HS256", "typ": "JWT" }
- *   payload  { iss: "proease-labs", aud: "proease-plus", sub: <company>, company: <company>, project: <PRJ code>,
- *              scope: <one scope>, [template: <template key>], iat, exp (= iat + 600), jti }
- *   company  = the ProEase+ company ID once it exists; for scope company.create (no ID yet) and templates.read
- *              before creation it is the project code.
- *   scopes   company.create | company.status | templates.read | import.preview | import.apply
- *   signed   HMAC-SHA256 over "<header>.<payload>" (base64url) with LABS_SIGNING_SECRET, sent as
- *            Authorization: Bearer <token>
+ * Token - the contract the ProEase+ /api/labs/... routes verify (server/labs/token.ts). It is NOT a JWT:
+ *   Authorization: Bearer <payload>.<signature>
+ *   payload    base64url(JSON { scope, companyId | labsProjectCode, issuedAt, expiresAt, nonce })
+ *              times are epoch MILLISECONDS, expiresAt - issuedAt <= 10 minutes, nonce is random and 16+ characters
+ *   signature  base64url(HMAC-SHA256(payload text exactly as sent, LABS_SIGNING_SECRET)); no "=" padding on either part
+ *   scopes     labs:company | labs:templates | labs:import:preview | labs:import:apply | labs:import:report | labs:status | labs:summary
+ *   claims     the create-company token carries labsProjectCode ONLY (no company exists yet); every other token carries the
+ *              real companyId (templates may carry labsProjectCode before the company exists). One fresh token per call.
  *
  * Secret: Script Property LABS_SIGNING_SECRET (menu: ProEase CMS > ProEase+ setup: set signing secret). It is the
  * same value as the LABS_SIGNING_SECRET environment variable on the ProEase+ server. It is never stored in the
@@ -28,23 +27,23 @@
 
 var SETUP_ = {
   TAB_IMPORTS: 'Setup_Imports',
-  AUDIENCE: 'proease-plus',
-  ISSUER: 'proease-labs',
-  TOKEN_SECONDS: 600,
+  TOKEN_MS: 600000,
+  NONCE_LENGTH: 24,
   MIN_SECRET_LENGTH: 32,
   PENDING_SECONDS: 21600,        // how long a "ProEase+ call is allowed" marker lives (Cache max is 6 h)
-  PREVIEW_VALID_SECONDS: 3600,   // a clean preview unlocks Apply for one hour
+  PREVIEW_VALID_SECONDS: 1800,   // ProEase+ keeps a preview for 30 minutes (in memory), so Apply is only unlocked for as long
   MAX_MONTHS: 36,
   MAX_TEMPLATES: 60,
+  MAX_FILES_PER_PREVIEW: 10,
   STAGES: ['Approved', 'Kickoff', 'Configuring', 'Data import', 'Testing with client', 'Go-live', 'Handover'],
   FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Previewed', 'Imported', 'Checked'],
   MANUAL_FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Checked'],
-  SCOPES: ['company.create', 'company.status', 'templates.read', 'import.preview', 'import.apply'],
+  SCOPES: ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary'],
   STATUS_APPROVED: 'Approved',
   STATUS_SETUP: 'Setup',
   STATUS_READY: 'Ready'
 };
-var SETUP_PROJECT_HEADERS_ = ['Project_Code', 'Customer_ID', 'Quote_ID', 'Intake_ID', 'Setup_Status', 'Setup_Stage', 'Setup_Months', 'Target_Date', 'Approved_At', 'Approved_By', 'ProEasePlus_URL', 'ProEasePlus_Company_ID', 'Ready_At', 'Ready_By', 'Setup_Checklist_JSON', 'Setup_Timeline_JSON'];
+var SETUP_PROJECT_HEADERS_ = ['Project_Code', 'Customer_ID', 'Quote_ID', 'Intake_ID', 'Setup_Status', 'Setup_Stage', 'Setup_Months', 'Target_Date', 'Approved_At', 'Approved_By', 'ProEasePlus_URL', 'ProEasePlus_Company_ID', 'Ready_At', 'Ready_By', 'Setup_Checklist_JSON', 'Setup_Timeline_JSON', 'Setup_Contact_Line'];
 var SETUP_IMPORT_HEADERS_ = ['Import_ID', 'Project_Code', 'Template', 'Action', 'Rows_Add', 'Rows_Overwrite', 'Errors', 'Warnings', 'Outcome', 'Confirmed', 'By', 'At'];
 var SETUP_ADMIN_ACTIONS_ = ['adminSetupApprove', 'adminSetupUpdate', 'adminSetupStage', 'adminSetupToken', 'adminSetupCompanyDone', 'adminSetupFile', 'adminSetupRecord', 'adminSetupStatusDone'];
 // Project_Links columns a worker may still see (progress only). Everything else about setup is owner-only.
@@ -95,20 +94,26 @@ function setupB64Url_(valueOrBytes) {
   return String(Utilities.base64EncodeWebSafe(valueOrBytes)).replace(/=+$/, '');
 }
 
-/** Builds and signs a token. claims must already be validated. Throws if no secret is configured. */
+/** Random nonce, 24 URL-safe characters (the server needs 16 or more and accepts each one once). */
+function setupNonce_() {
+  return Utilities.getUuid().replace(/-/g, '').slice(0, SETUP_.NONCE_LENGTH);
+}
+
+/**
+ * Builds and signs one token. claims = { scope, companyId } or { scope, labsProjectCode }; already validated.
+ * The signature covers the base64url payload text exactly as it is sent.
+ */
 function setupMint_(claims) {
   var secret = setupSecret_();
   if (secret.length < SETUP_.MIN_SECRET_LENGTH) throw new Error('The ProEase+ signing secret is not set. Use ProEase CMS > ProEase+ setup: set signing secret.');
-  var now = Math.floor(Date.now() / 1000);
-  var payload = {
-    iss: SETUP_.ISSUER, aud: SETUP_.AUDIENCE, sub: claims.company, company: claims.company, project: claims.project,
-    scope: claims.scope, iat: now, exp: now + SETUP_.TOKEN_SECONDS, jti: Utilities.getUuid()
-  };
-  if (claims.template) payload.template = claims.template;
-  var head = setupB64Url_(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  if (SETUP_.SCOPES.indexOf(claims.scope) === -1) throw new Error('Unknown token scope.');
+  var now = Date.now();
+  var payload = { scope: claims.scope };
+  if (claims.companyId) payload.companyId = claims.companyId; else payload.labsProjectCode = claims.labsProjectCode;
+  payload.issuedAt = now; payload.expiresAt = now + SETUP_.TOKEN_MS; payload.nonce = setupNonce_();
   var body = setupB64Url_(JSON.stringify(payload));
-  var sig = setupB64Url_(Utilities.computeHmacSha256Signature(head + '.' + body, secret));
-  return { token: head + '.' + body + '.' + sig, expiresAt: new Date(payload.exp * 1000).toISOString(), expiresIn: SETUP_.TOKEN_SECONDS };
+  var sig = setupB64Url_(Utilities.computeHmacSha256Signature(body, secret));
+  return { token: body + '.' + sig, expiresAt: new Date(payload.expiresAt).toISOString(), expiresIn: SETUP_.TOKEN_MS / 1000 };
 }
 
 /** ProEase+ address: the project's own field, else Company_Profile proeaseplus_base_url. https only. */
@@ -137,11 +142,15 @@ function setupTemplateKey_(value) {
 
 /**
  * Mints a token for one project and one scope after checking that the action is allowed right now:
- *   company.create  - project approved, no company yet
- *   company.status  - status "ready" only after the checklist and payment are confirmed; "setup" only from Ready
- *   import.preview  - company exists
- *   import.apply    - company exists and a clean (or confirmed) preview of THAT template was recorded in the last hour
- *   templates.read  - project approved
+ *   labs:company         project approved, no company yet; carries labsProjectCode only
+ *   labs:templates       project approved; carries the company once there is one, else the project code
+ *   labs:import:preview  company exists
+ *   labs:import:apply    company exists and the preview with this previewId was recorded here, is under 30 minutes old,
+ *                        has no errors, and any overwrite / warning was explicitly confirmed
+ *   labs:import:report   company exists
+ *   labs:status          company exists; "ready" only after the checklist and payment are confirmed, "setup" only from Ready.
+ *                        The status body (stage text, target date, contact line) is built here from the project, not by the browser.
+ *   labs:summary         company exists
  */
 function setupToken_(body) {
   setupRequireOwner_(body);
@@ -150,36 +159,47 @@ function setupToken_(body) {
   var project = setupProject_(body.projectId);
   var baseUrl = setupBaseUrl_(project);
   var code = project.Project_Code, companyId = String(project.ProEasePlus_Company_ID || '');
-  var claims = { scope: scope, project: code, company: companyId || code };
-  var pending = null;
+  var claims = { scope: scope };
+  var pending = null, extra = {};
 
-  if (scope === 'company.create') {
+  if (scope === 'labs:company') {
     if (companyId) throw new Error('This project already has a ProEase+ company (' + companyId + ').');
+    claims.labsProjectCode = code;
     pending = 'company';
-  } else if (scope === 'templates.read') {
-    // allowed any time after approval
+  } else if (scope === 'labs:templates') {
+    if (companyId) claims.companyId = companyId; else claims.labsProjectCode = code;
   } else {
     if (!companyId) throw new Error('Create the ProEase+ company first.');
-    if (scope === 'company.status') {
-      var status = String(body.status || '').toLowerCase();
+    claims.companyId = companyId;
+    if (scope === 'labs:status') {
+      var status = String(body.status || '').toLowerCase(), send = { stage: project.Setup_Stage };
       if (status === 'ready') {
         var problems = setupReadyProblems_(project, setupQuoteFor_(project), setupChecklist_(project), body.checklist);
         if (problems.length) throw new Error('Not ready yet: ' + problems.join(' '));
+        send.status = 'ready'; send.stage = 'Go-live'; pending = 'ready';
       } else if (status === 'setup') {
         if (project.Setup_Status !== SETUP_.STATUS_READY) throw new Error('This company is not marked ready, so there is nothing to set back.');
-      } else throw new Error('Status must be ready or setup.');
-      pending = status;
-    } else {
-      claims.template = setupTemplateKey_(body.template);
-      if (scope === 'import.apply') {
-        var problem = setupApplyProblem_(setupChecklist_(project), claims.template, body, Date.now());
-        if (problem) throw new Error(problem);
-      }
+        send.status = 'setup'; send.stage = setupStageAfterBack_(project); pending = 'setup';
+      } else if (status) throw new Error('Status must be ready or setup.');
+      // A status call with no status only refreshes the stage text, date and contact line on the customer's screen.
+      send.expectedDate = String(project.Target_Date || '').replace(/^'/, '');
+      send.contactLine = String(project.Setup_Contact_Line || '');
+      extra.statusBody = send;
+    } else if (scope === 'labs:import:apply') {
+      var problem = setupApplyProblem_(setupPreviewGet_(code), body, Date.now());
+      if (problem) throw new Error(problem);
     }
   }
   var minted = setupMint_(claims);
   if (pending) CacheService.getScriptCache().put(setupPendingKey_(code, pending), String(Date.now()), SETUP_.PENDING_SECONDS);
-  return { ok: true, token: minted.token, expiresAt: minted.expiresAt, expiresIn: minted.expiresIn, scope: scope, company: claims.company, baseUrl: baseUrl };
+  var out = { ok: true, token: minted.token, expiresAt: minted.expiresAt, expiresIn: minted.expiresIn, scope: scope, companyId: claims.companyId || '', labsProjectCode: code, baseUrl: baseUrl };
+  Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
+  return out;
+}
+
+/** Stage a company returns to when it is set back to Setup. */
+function setupStageAfterBack_(project) {
+  return project.Setup_Stage === 'Go-live' || project.Setup_Stage === 'Handover' ? 'Testing with client' : project.Setup_Stage;
 }
 
 function setupPendingKey_(code, what) { return 'setup_pending_' + code + '_' + what; }
@@ -188,6 +208,13 @@ function setupTakePending_(code, what) {
   if (!cache.get(key)) return false;
   cache.remove(key);
   return true;
+}
+
+/** The latest recorded preview per project. Counts only; kept in the script cache (6 h) and never written to the sheet. */
+function setupPreviewKey_(code) { return 'setup_preview_' + code; }
+function setupPreviewGet_(code) {
+  var raw = CacheService.getScriptCache().get(setupPreviewKey_(code));
+  return raw ? setupJson_(raw, null) : null;
 }
 
 /* ============================== readiness and import gates (pure) ============================== */
@@ -211,15 +238,23 @@ function setupReadyProblems_(project, quote, checklist, confirm) {
   return p;
 }
 
-/** Returns an error message, or '' when Apply may go ahead for this template. */
-function setupApplyProblem_(checklist, template, body, nowMs) {
-  var row = (checklist || []).filter(function (f) { return f.key === template; })[0];
-  var pv = row && row.preview;
-  if (!pv) return 'Run a preview of this file first.';
-  if (nowMs - new Date(pv.at).getTime() > SETUP_.PREVIEW_VALID_SECONDS * 1000) return 'The preview is more than an hour old. Run it again.';
-  if (pv.errors > 0) return 'The preview has errors. Fix the file and preview it again.';
-  if (pv.warnings > 0 && body.confirmWarnings !== true) return 'The preview has warnings. Confirm them to continue.';
-  if (pv.overwrite > 0 && body.confirmOverwrite !== true) return 'This import overwrites ' + pv.overwrite + ' existing row(s). Confirm the overwrite to continue.';
+/**
+ * Returns an error message, or '' when Apply may go ahead.
+ * preview = the record left by the last real preview of this project (setupRecord_, kept in the script cache):
+ *   { id, at, files:[{key, add, overwrite, errors, warnings}], fileErrors, unreadable, canApply }
+ * body.previewId must be that preview; body.confirmOverwrite / body.confirmWarnings must be exactly true when needed.
+ * ProEase+ re-checks everything; this keeps a mistaken click or a stale screen from getting a token at all.
+ */
+function setupApplyProblem_(preview, body, nowMs) {
+  if (!preview || !preview.id) return 'Preview the files first. Apply only works on a preview made here.';
+  if (String(body.previewId || '') !== preview.id) return 'That preview is not the latest one. Preview the files again.';
+  if (nowMs - new Date(preview.at).getTime() > SETUP_.PREVIEW_VALID_SECONDS * 1000) return 'The preview is more than 30 minutes old and ProEase+ has dropped it. Preview the files again.';
+  var errors = 0, warnings = 0, overwrite = 0, add = 0;
+  (preview.files || []).forEach(function (f) { errors += f.errors; warnings += f.warnings; overwrite += f.overwrite; add += f.add; });
+  if (preview.canApply !== true || errors > 0 || preview.fileErrors > 0 || preview.unreadable > 0) return 'The preview has errors. Fix the files and preview them again.';
+  if (add + overwrite < 1) return 'The preview has nothing to save.';
+  if (warnings > 0 && body.confirmWarnings !== true) return 'The preview has warnings. Confirm them to continue.';
+  if (overwrite > 0 && body.confirmOverwrite !== true) return 'This import overwrites ' + overwrite + ' existing row(s). Confirm the overwrite to continue.';
   return '';
 }
 
@@ -375,6 +410,10 @@ function setupUpdate_(body) {
     var url = String(body.baseUrl).trim() ? setupCleanUrl_(body.baseUrl) : '';
     if (url !== String(project.ProEasePlus_URL || '')) { fields.ProEasePlus_URL = url; notes.push(url ? 'ProEase+ address set' : 'ProEase+ address cleared'); }
   }
+  if (body.contactLine != null) {
+    var line = cleanText_(body.contactLine, 300);
+    if (line !== String(project.Setup_Contact_Line || '')) { fields.Setup_Contact_Line = line; notes.push(line ? 'contact line set' : 'contact line cleared'); }
+  }
   if (!notes.length) return { ok: true, message: 'Nothing changed.' };
   fields.Setup_Timeline_JSON = setupEvent_(project, 'Updated: ' + notes.join(', '), setupWho_(body));
   setupSave_(project, fields);
@@ -402,7 +441,7 @@ function setupCompanyDone_(body) {
   if (!setupTakePending_(project.Project_Code, 'company')) throw new Error('No company creation was started for this project. Press Create ProEase+ company again.');
   setupSave_(project, {
     ProEasePlus_Company_ID: id, Setup_Status: SETUP_.STATUS_SETUP,
-    Setup_Timeline_JSON: setupEvent_(project, 'ProEase+ company created (ID ' + id + '). Status: Setup', setupWho_(body))
+    Setup_Timeline_JSON: setupEvent_(project, (body.created === false ? 'ProEase+ already had this company (ID ' + id + '), linked it. ' : 'ProEase+ company created (ID ' + id + '). ') + 'Status: Setup', setupWho_(body))
   });
   return { ok: true, companyId: id, message: 'Company ID saved. Status is now Setup.' };
 }
@@ -420,7 +459,7 @@ function setupStatusDone_(body) {
     });
     return { ok: true, status: 'Ready', stage: 'Go-live', message: 'The customer can now use ProEase+.' };
   }
-  var back = project.Setup_Stage === 'Go-live' || project.Setup_Stage === 'Handover' ? 'Testing with client' : project.Setup_Stage;
+  var back = setupStageAfterBack_(project);
   setupSave_(project, {
     Setup_Status: SETUP_.STATUS_SETUP, Setup_Stage: back, Ready_At: '', Ready_By: '',
     Setup_Timeline_JSON: setupEvent_(project, 'Set back to Setup. Stage: ' + back, who)
@@ -467,53 +506,91 @@ function setupCount_(v) {
   return isFinite(n) && n >= 0 ? Math.min(n, 10000000) : 0;
 }
 
-/**
- * Records the outcome of one preview or one apply done in the browser. ONLY counts, dates and the outcome are kept:
- * every other field in the request (file names, rows, error text, anything) is ignored and never written.
- */
-function setupRecord_(body) {
-  var project = setupProject_(body.projectId), list = setupChecklist_(project);
-  var key = setupTemplateKey_(body.template);
-  var kind = String(body.kind || '');
-  if (kind !== 'preview' && kind !== 'apply') throw new Error('Unknown import step.');
-  var c = body.counts || {}, counts = { add: setupCount_(c.add), overwrite: setupCount_(c.overwrite), errors: setupCount_(c.errors), warnings: setupCount_(c.warnings) };
+function setupChecklistRow_(list, key, name) {
   var row = list.filter(function (f) { return f.key === key; })[0];
   if (!row) {
     if (list.length >= SETUP_.MAX_TEMPLATES) throw new Error('Too many templates on this checklist.');
-    row = { key: key, name: cleanText_(body.name, 120) || key, status: 'Not sent' }; list.push(row);
+    row = { key: key, name: cleanText_(name, 120) || key, status: 'Not sent' };
+    list.push(row);
   }
-  var who = setupWho_(body), now = new Date(), today = setupToday_(), outcome, confirmed = [];
+  return row;
+}
+
+/**
+ * Records the outcome of one preview or one apply done in the browser. ONLY counts, dates and the outcome are kept:
+ * every other field in the request (file names, rows, error text, anything) is ignored and never written.
+ *
+ *  kind "preview"  previewId, files:[{template, add, overwrite, errors, warnings}], fileErrors, unreadable, canApply.
+ *                  One ProEase+ preview can hold several templates; each becomes "Previewed" on the checklist and one row in
+ *                  Setup_Imports. The previewId is kept in the script cache (never the sheet) so Apply can be tied to it.
+ *  kind "apply"    previewId, outcome (applied | failed | unknown), results:[{template, written}]. Counts come from the preview
+ *                  that was gated. Only templates ProEase+ reports as written (written > 0) become "Imported".
+ */
+function setupRecord_(body) {
+  var project = setupProject_(body.projectId), list = setupChecklist_(project), code = project.Project_Code;
+  var kind = String(body.kind || '');
+  if (kind !== 'preview' && kind !== 'apply') throw new Error('Unknown import step.');
+  var who = setupWho_(body), now = new Date(), today = setupToday_();
+  var entries = [], timeline = [];
+
   if (kind === 'preview') {
-    outcome = counts.errors ? 'Preview with errors' : (counts.warnings ? 'Preview with warnings' : 'Preview clean');
-    row.preview = { add: counts.add, overwrite: counts.overwrite, errors: counts.errors, warnings: counts.warnings, at: now.toISOString() };
-    if (row.status !== 'Imported' && row.status !== 'Checked') { row.status = 'Previewed'; row.previewedAt = today; }
-    else row.previewedAt = today;
+    var previewId = String(body.previewId || '');
+    if (!/^[A-Za-z0-9_\-]{8,200}$/.test(previewId)) throw new Error('ProEase+ returned a preview ID in an unexpected format. Nothing was recorded.');
+    var files = (Array.isArray(body.files) ? body.files : []).slice(0, SETUP_.MAX_FILES_PER_PREVIEW);
+    if (!files.length) throw new Error('There is no preview result to record.');
+    var kept = [], seen = {};
+    files.forEach(function (f) {
+      var key = setupTemplateKey_(f.template);
+      if (seen[key]) throw new Error('The same template appears twice in one preview.');
+      seen[key] = true;
+      var c = { key: key, add: setupCount_(f.add), overwrite: setupCount_(f.overwrite), errors: setupCount_(f.errors), warnings: setupCount_(f.warnings) };
+      kept.push(c);
+      var row = setupChecklistRow_(list, key, f.name);
+      var outcome = c.errors ? 'Preview with errors' : (c.warnings ? 'Preview with warnings' : 'Preview clean');
+      row.preview = { add: c.add, overwrite: c.overwrite, errors: c.errors, warnings: c.warnings, at: now.toISOString() };
+      if (row.status !== 'Imported' && row.status !== 'Checked') row.status = 'Previewed';
+      row.previewedAt = today;
+      entries.push({ key: key, action: 'Preview', counts: c, outcome: outcome, confirmed: '' });
+      timeline.push(key + ': ' + outcome + ' (' + c.add + ' to add, ' + c.overwrite + ' to overwrite, ' + c.errors + ' errors, ' + c.warnings + ' warnings)');
+    });
+    var record = { id: previewId, at: now.toISOString(), files: kept, fileErrors: setupCount_(body.fileErrors), unreadable: setupCount_(body.unreadable), canApply: body.canApply === true };
+    CacheService.getScriptCache().put(setupPreviewKey_(code), JSON.stringify(record), SETUP_.PENDING_SECONDS);
   } else {
-    var pv = row.preview;
-    if (!pv) throw new Error('There is no recorded preview for this file.');
-    var applied = String(body.outcome || '') === 'applied';
-    // Counts come from the preview that was approved, not from the request, so the log cannot drift from what was gated.
-    counts = { add: pv.add, overwrite: pv.overwrite, errors: pv.errors, warnings: pv.warnings };
-    if (pv.warnings > 0 && body.confirmWarnings === true) confirmed.push('warnings');
-    if (pv.overwrite > 0 && body.confirmOverwrite === true) confirmed.push('overwrite');
-    outcome = applied ? 'Applied' : (String(body.outcome || '') === 'unknown' ? 'Apply result unknown' : 'Apply failed');
-    if (applied) { row.status = 'Imported'; row.importedAt = today; row.lastImport = { add: pv.add, overwrite: pv.overwrite, at: now.toISOString() }; }
-    delete row.preview;   // a new preview is needed before the next apply
+    var pv = setupPreviewGet_(code);
+    if (!pv || pv.id !== String(body.previewId || '')) throw new Error('There is no recorded preview for these files.');
+    var result = String(body.outcome || ''), applied = result === 'applied';
+    var written = {};
+    (Array.isArray(body.results) ? body.results : []).forEach(function (r) { written[setupTemplateKey_(r.template)] = setupCount_(r.written); });
+    var confirmed = [];
+    pv.files.forEach(function (c) { if (c.warnings > 0 && body.confirmWarnings === true && confirmed.indexOf('warnings') === -1) confirmed.push('warnings'); if (c.overwrite > 0 && body.confirmOverwrite === true && confirmed.indexOf('overwrite') === -1) confirmed.push('overwrite'); });
+    pv.files.forEach(function (c) {
+      var row = setupChecklistRow_(list, c.key, '');
+      var outcome = applied ? 'Applied' : (result === 'unknown' ? 'Apply result unknown' : 'Apply failed');
+      if (applied && !(written[c.key] > 0)) outcome = 'Nothing saved';
+      if (applied && written[c.key] > 0) { row.status = 'Imported'; row.importedAt = today; row.lastImport = { add: c.add, overwrite: c.overwrite, written: written[c.key], at: now.toISOString() }; delete row.preview; }
+      else if (result !== 'unknown') delete row.preview;
+      entries.push({ key: c.key, action: 'Apply', counts: c, outcome: outcome, confirmed: confirmed.join(' + ') });
+      timeline.push(c.key + ': ' + outcome + ' (' + c.add + ' added, ' + c.overwrite + ' overwritten' + (applied ? ', ' + (written[c.key] || 0) + ' saved' : '') + ')');
+    });
+    // A used preview is gone on the ProEase+ side as well; a new one is needed before the next apply (unless the result is unknown).
+    if (result !== 'unknown') CacheService.getScriptCache().remove(setupPreviewKey_(code));
   }
+
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
-  var logged;
+  var logged = [];
   try {
     var sheet = getOrCreateTab_(SETUP_.TAB_IMPORTS, SETUP_IMPORT_HEADERS_);
-    var id = 'IMP-' + ('0000' + sheet.getLastRow()).slice(-5);
-    logged = { Import_ID: id, Project_Code: project.Project_Code, Template: key, Action: kind === 'preview' ? 'Preview' : 'Apply', Rows_Add: counts.add, Rows_Overwrite: counts.overwrite, Errors: counts.errors, Warnings: counts.warnings, Outcome: outcome, Confirmed: confirmed.join(' + '), By: who, At: now };
-    appendObject_(sheet, logged);
+    entries.forEach(function (e, i) {
+      var id = 'IMP-' + ('0000' + (sheet.getLastRow() + i)).slice(-5);
+      var row = { Import_ID: id, Project_Code: code, Template: e.key, Action: e.action, Rows_Add: e.counts.add, Rows_Overwrite: e.counts.overwrite, Errors: e.counts.errors, Warnings: e.counts.warnings, Outcome: e.outcome, Confirmed: e.confirmed, By: who, At: now };
+      appendObject_(sheet, row);
+      logged.push(row);
+    });
   } finally { lock.releaseLock(); }
-  setupSave_(project, {
-    Setup_Checklist_JSON: JSON.stringify(list),
-    Setup_Timeline_JSON: setupEvent_(project, key + ': ' + outcome + ' (' + counts.add + ' to add, ' + counts.overwrite + ' to overwrite, ' + counts.errors + ' errors, ' + counts.warnings + ' warnings)', who)
-  });
-  return { ok: true, checklist: list, entry: logged };
+  timeline.forEach(function (t) { project.Setup_Timeline_JSON = setupEvent_(project, t, who); });
+  setupSave_(project, { Setup_Checklist_JSON: JSON.stringify(list), Setup_Timeline_JSON: project.Setup_Timeline_JSON });
+  return { ok: true, checklist: list, entries: logged };
 }
 
 /* ============================== data for the console ============================== */

@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   var Core = window.SetupCore, A = null;
-  var selected = '', busy = false, templates = {}, templateErrors = {}, previews = {}, picked = {};
-  var MAX_FILE = 10 * 1024 * 1024;
+  var selected = '', busy = false, templates = {}, templateErrors = {}, previews = {}, picked = {}, summaries = {};
+  var MAX_FILE = 5 * 1024 * 1024, MAX_FILES = 10;   // the limits ProEase+ applies
 
   /* ------------------------------ small helpers ------------------------------ */
   function el(id) { return document.getElementById(id); }
@@ -178,19 +178,21 @@
   function detailsCard(p) {
     var months = h('input', { type: 'number', min: '0.5', max: '36', step: '0.5', value: p.Setup_Months || '', id: 'sd-months' });
     var target = h('input', { type: 'date', value: String(p.Target_Date || '').replace(/^'/, '').slice(0, 10), id: 'sd-target' });
+    var contact = h('input', { type: 'text', maxlength: '300', placeholder: 'e.g. Questions? WhatsApp us on +60 12-345 6789', value: p.Setup_Contact_Line || '', id: 'sd-contact' });
     var url = h('input', { type: 'url', inputmode: 'url', placeholder: 'https://proease-plus.onrender.com', value: p.ProEasePlus_URL || '', maxlength: '300', id: 'sd-url' });
     var form = h('form', { class: 'setup-inline', onsubmit: function (ev) {
       ev.preventDefault();
-      var data = { projectId: p.Project_ID, baseUrl: url.value };
+      var data = { projectId: p.Project_ID, baseUrl: url.value, contactLine: contact.value };
       if (months.value !== String(p.Setup_Months || '')) data.months = months.value;
       if (target.value && target.value !== String(p.Target_Date || '').replace(/^'/, '').slice(0, 10)) data.targetDate = target.value;
-      run('Saving', function () { return sheet('adminSetupUpdate', data); }, function (r) { A.message(r.message, 'success'); reload(); });
+      run('Saving', function () { return sheet('adminSetupUpdate', data); }, function (r) { A.message(r.message, 'success'); reload(); if (r.message !== 'Nothing changed.') pushStage(p); });
     } }, [
       h('label', null, ['Estimated duration (months)', months]), h('label', null, ['Target date', target]),
+      h('label', { class: 'wide' }, ['Contact line shown to the customer while setup is in progress', contact]),
       h('label', { class: 'wide' }, ['ProEase+ server address (blank uses proeaseplus_base_url from Company_Profile)', url]),
       h('button', { class: 'button small ghost', type: 'submit', text: 'Save' })
     ]);
-    return card('Plan', 'Changing the duration moves the target date unless you set the date yourself.', [form]);
+    return card('Plan', 'Changing the duration moves the target date unless you set the date yourself. The stage, target date and contact line are shown on the customer\'s setup-in-progress screen in ProEase+.', [form]);
   }
 
   /* --- stages --- */
@@ -207,7 +209,7 @@
     var go = h('button', { type: 'button', class: 'button small primary', text: 'Move stage', onclick: function () {
       var why = Core.stageProblem(p, select.value);
       if (why) { status(why, 'error'); return; }
-      run('Moving to ' + select.value, function () { return sheet('adminSetupStage', { projectId: p.Project_ID, stage: select.value, note: note.value }); }, function (r) { A.message(r.message, 'success'); reload(); });
+      run('Moving to ' + select.value, function () { return sheet('adminSetupStage', { projectId: p.Project_ID, stage: select.value, note: note.value }); }, function (r) { A.message(r.message, 'success'); reload(); pushStage(p); });
     } });
     return card('Stage', null, [bar, h('div', { class: 'setup-inline' }, [select, note, go]), hint]);
   }
@@ -215,62 +217,71 @@
   /* --- company --- */
   function companyCard(p) {
     if (p.ProEasePlus_Company_ID) return card('ProEase+ company', 'Created. Master files below go into this company.', [h('p', null, ['Company ID ', h('code', { text: p.ProEasePlus_Company_ID })])]);
-    return card('ProEase+ company', 'Fills from the fill-up form and the quotation. You can edit everything before it is sent.', [
+    return card('ProEase+ company', 'Fills from the fill-up form and the quotation where an answer clearly fits; the rest you choose. You can edit everything before it is sent.', [
       h('button', { type: 'button', class: 'button primary', text: 'Create ProEase+ company', onclick: function () { openCompany(p); } }),
       h('p', { class: 'muted', text: 'The details go straight from this page to ProEase+. Labs keeps only the company ID.' })
     ]);
   }
-  var COMPANY_FIELDS = [
-    ['name', 'Business name', 'text', 1], ['registrationNo', 'Registration number', 'text'], ['country', 'Country', 'text'], ['industry', 'Industry', 'text'],
-    ['scope', 'ProEase+ scope (ERP, HRM or Both)', 'text'], ['businessSetup', 'Business set-up', 'text'], ['staffCount', 'Staff', 'text'], ['outlets', 'Outlets', 'text'],
-    ['staffIdFormat', 'Staff ID format', 'text'], ['currency', 'Currency', 'text'],
-    ['ownerName', 'Owner name', 'text', 1], ['ownerEmail', 'Owner email (the invitation goes here)', 'email', 1], ['ownerPhone', 'Owner phone / WhatsApp', 'text'],
-    ['address', 'Business address', 'textarea'], ['modules', 'Modules (separate with | )', 'textarea'], ['plan', 'What was quoted', 'textarea']
-  ];
+  function selectOf(list, value, blank) {
+    var s = h('select', null, [opt('', blank || 'Choose…')].concat(list.map(function (x) { return opt(x.id, x.label); })));
+    s.value = value || ''; return s;
+  }
   function openCompany(p) {
     var q = quoteOf(p), intake = intakeOf(p), answers = intake ? (json(intake.Answers_JSON, {}).answers || {}) : {};
-    var values = Core.prefillCompany(answers, q || {}, p); values.modules = values.modules.join(' | ');
+    var v = Core.prefillCompany(answers, q || {}, p);
     var dlg = el('setup-company-dialog'); dlg.textContent = '';
-    var inputs = {}, result = h('div', { class: 'setup-result', hidden: true, 'aria-live': 'polite' }), problems = h('p', { class: 'setup-problems', hidden: true });
-    var fields = h('div', { class: 'project-fields' }, COMPANY_FIELDS.map(function (f) {
-      var input = f[2] === 'textarea' ? h('textarea', { rows: '2', maxlength: '1000' }) : h('input', { type: f[2], maxlength: '300' });
-      input.value = values[f[0]] == null ? '' : values[f[0]]; inputs[f[0]] = input;
-      return h('label', { class: f[2] === 'textarea' ? 'project-notes' : '' }, [f[1] + (f[3] ? ' *' : ''), input]);
-    }));
-    var created = null;
-    var create = h('button', { type: 'submit', class: 'button primary', text: 'Create company' });
-    function read() { var o = {}; Object.keys(inputs).forEach(function (k) { o[k] = inputs[k].value; }); o.quoteNo = values.quoteNo; o.quoteTotal = values.quoteTotal; return o; }
-    function record(id) { return sheet('adminSetupCompanyDone', { projectId: p.Project_ID, companyId: id }); }
-    function showResult(data, id, saved) {
+    var result = h('div', { class: 'setup-result', hidden: true, 'aria-live': 'polite' }), problems = h('p', { class: 'setup-problems', hidden: true });
+    var f = {
+      businessName: h('input', { type: 'text', maxlength: '120', value: v.businessName }),
+      country: selectOf(Core.COUNTRIES, v.country, 'Choose the country'),
+      registrationNumber: h('input', { type: 'text', maxlength: '40', value: v.registrationNumber }),
+      industryPreset: selectOf(Core.PRESETS, v.industryPreset, 'Choose the industry'),
+      sizeTier: selectOf(Core.SIZE_TIERS, v.sizeTier, 'Choose the size'),
+      plan: selectOf(Core.PLANS, v.plan, 'Choose the plan'),
+      plannedBranches: h('input', { type: 'number', min: '0', max: '200', step: '1', value: v.plannedBranches }),
+      ownerName: h('input', { type: 'text', maxlength: '120', value: v.ownerName }),
+      ownerEmail: h('input', { type: 'email', maxlength: '200', value: v.ownerEmail })
+    };
+    var regLabel = h('span', { text: 'Registration number (SSM or UEN) *' });
+    function syncReg() { regLabel.textContent = (f.country.value === 'SG' ? 'UEN' : f.country.value === 'MY' ? 'SSM registration number' : 'Registration number (SSM or UEN)') + ' *'; }
+    f.country.addEventListener('change', syncReg); syncReg();
+    var addOns = Core.PRESETS.map(function (x) { return { id: x.id, box: h('input', { type: 'checkbox', value: x.id }), label: x.label }; });
+    var addBox = h('fieldset', { class: 'setup-addons' }, [h('legend', { text: 'Extra industries (optional, up to ' + Core.MAX_ADDONS + ')' })].concat(addOns.map(function (a) { return h('label', { class: 'pay-check' }, [a.box, a.label]); })));
+    function syncAddOns() { addOns.forEach(function (a) { var main = a.id === f.industryPreset.value; a.box.disabled = main; if (main) a.box.checked = false; }); }
+    f.industryPreset.addEventListener('change', syncAddOns); syncAddOns();
+    function lab(text, input, wide) { return h('label', { class: wide ? 'project-notes' : '' }, [typeof text === 'string' ? h('span', { text: text }) : text, input]); }
+    var fields = h('div', { class: 'project-fields' }, [
+      lab('Business name *', f.businessName), lab('Country *', f.country), lab(regLabel, f.registrationNumber), lab('Industry *', f.industryPreset),
+      lab('Business size *', f.sizeTier), lab('Plan *', f.plan), lab('Planned branches (0 to 200) *', f.plannedBranches),
+      lab('Owner name *', f.ownerName), lab('Owner email (the invitation goes here) *', f.ownerEmail), addBox
+    ]);
+    var created = null, create = h('button', { type: 'submit', class: 'button primary', text: 'Create company' });
+    function read() { var o = {}; Object.keys(f).forEach(function (k) { o[k] = f[k].value; }); o.industryAddOns = addOns.filter(function (a) { return a.box.checked; }).map(function (a) { return a.id; }); return o; }
+    function record(id, wasCreated) { return sheet('adminSetupCompanyDone', { projectId: p.Project_ID, companyId: id, created: wasCreated }); }
+    function showResult(res, saved) {
       result.hidden = false; result.textContent = '';
-      result.appendChild(h('h4', { text: saved ? 'Company created' : 'Company created in ProEase+, but not saved here yet' }));
-      result.appendChild(h('p', null, ['Company ID ', h('code', { text: id }), saved ? '. Saved on the project; status is now Setup.' : '.']));
-      var text = ''; try { text = JSON.stringify(data, null, 2); } catch (e) { text = ''; }
-      if (text && text !== '{}') { result.appendChild(h('p', { class: 'muted', text: 'ProEase+ answered (shown here only, not stored):' })); result.appendChild(h('pre', { text: text.slice(0, 3000) + (text.length > 3000 ? '\n…' : '') })); }
-      if (!saved) result.appendChild(h('button', { type: 'button', class: 'button small primary', text: 'Save the company ID', onclick: function () { run('Saving the company ID', function () { return record(id); }, function () { showResult(data, id, true); reload(); }); } }));
+      result.appendChild(h('h4', { text: saved ? (res.repeat ? 'Company already existed, linked' : 'Company created') : 'Company is in ProEase+, but not saved here yet' }));
+      result.appendChild(h('p', null, ['Company ID ', h('code', { text: res.companyId }), saved ? '. Saved on the project; status is now Setup.' : '.']));
+      result.appendChild(h('p', { class: 'muted', text: [res.status ? 'Status: ' + res.status : '', res.ownerStaffId ? 'Owner staff ID: ' + res.ownerStaffId : '', res.invitation ? 'Invitation: ' + res.invitation : ''].filter(Boolean).join(' · ') }));
+      if (res.repeat) result.appendChild(h('p', { class: 'muted', text: 'ProEase+ already had a company for this project code, so nothing new was made. This is the same company.' }));
+      if (!saved) result.appendChild(h('button', { type: 'button', class: 'button small primary', text: 'Save the company ID', onclick: function () { run('Saving the company ID', function () { return record(res.companyId, res.created); }, function () { showResult(res, true); reload(); }); } }));
     }
     var form = h('form', { class: 'setup-company-form', onsubmit: function (ev) {
       ev.preventDefault();
-      var f = read(), why = Core.companyProblems(f);
+      var vals = read(), why = Core.companyProblems(vals);
       problems.hidden = !why.length; problems.textContent = why.join(' ');
       if (why.length || created) return;
-      var payload = Core.buildCompanyPayload(f, p.Project_Code);
+      var payload = Core.buildCompanyPayload(vals, p.Project_Code);
       run('Creating the ProEase+ company', function (onStatus) {
-        return plus(p, 'company.create', {}, { path: Core.API.company, method: 'POST', json: payload }, onStatus).then(function (r) {
-          var id = Core.companyIdFrom(r.data);
-          if (!id) { var e = new Error('ProEase+ created the company but did not return a company ID. Check ProEase+ before trying again.'); e.noRetry = true; throw e; }
-          created = { id: id, data: r.data };
-          return record(id).then(function () { showResult(r.data, id, true); create.hidden = true; }, function (err) { showResult(r.data, id, false); err.noRetry = true; err.message = 'The company exists in ProEase+, but Labs could not save its ID (' + err.message + '). Use "Save the company ID" below. Do not create it again.'; throw err; });
-        }, function (err) {
-          // 409 with an ID: ProEase+ already has this project's company (a retry after a lost answer). Offer to link it.
-          var id = err && err.status === 409 ? Core.companyIdFrom(err.data) : '';
-          if (!id) throw err;
-          if (!window.confirm('ProEase+ already has a company for ' + p.Project_Code + ' (ID ' + id + '). Link it to this project?')) throw err;
-          return record(id).then(function () { created = { id: id }; showResult(err.data, id, true); create.hidden = true; });
+        return plus(p, 'labs:company', {}, { path: Core.API.company, method: 'POST', json: payload }, onStatus).then(function (r) {
+          var res = Core.companyResult(r);
+          if (!res.companyId) { var e = new Error('ProEase+ answered but did not return a company ID. Check ProEase+ before trying again.'); e.noRetry = true; throw e; }
+          created = res;
+          return record(res.companyId, res.created).then(function () { showResult(res, true); create.hidden = true; }, function (err) { showResult(res, false); err.noRetry = true; err.message = 'The company is in ProEase+, but Labs could not save its ID (' + err.message + '). Use "Save the company ID" below. Do not create it again.'; throw err; });
         });
       }, function () { reload(); });
     } }, [
-      h('p', { class: 'muted', text: 'From ' + (intake ? 'fill-up form ' + intake.Intake_ID : 'no fill-up form') + (q ? ' and quotation ' + q.Quote_ID : '') + '. Check each line; this is what ProEase+ will be given.' }),
+      h('p', { class: 'muted', text: 'From ' + (intake ? 'fill-up form ' + intake.Intake_ID : 'no fill-up form') + (q ? ' and quotation ' + q.Quote_ID : '') + '. Where an answer did not clearly fit a choice, the choice is left blank for you.' }),
       fields, problems, result,
       h('div', { class: 'project-actions' }, [create, h('button', { type: 'button', class: 'button ghost', text: 'Close', onclick: function () { dlg.close(); } })])
     ]);
@@ -282,33 +293,49 @@
   /* --- master files --- */
   function filesCard(p) {
     var rows = checklist(p), byKey = {}; rows.forEach(function (r) { byKey[r.key] = r; });
-    var loaded = templates[p.Project_ID], list = [];
+    var loaded = templates[p.Project_ID], list = [], sum = summaries[p.Project_ID];
     (loaded || []).forEach(function (t) { list.push({ key: t.key, name: t.name, tpl: t, row: byKey[t.key] || { key: t.key, name: t.name, status: 'Not sent' } }); });
     rows.forEach(function (r) { if (!(loaded || []).some(function (t) { return t.key === r.key; })) list.push({ key: r.key, name: r.name || r.key, tpl: { key: r.key, name: r.name || r.key }, row: r }); });
     var bar = h('div', { class: 'setup-inline' }, [
       h('button', { type: 'button', class: 'button small ' + (loaded ? 'ghost' : 'primary'), text: loaded ? 'Refresh template list' : 'Load blank templates', onclick: function () { loadTemplates(p); } }),
-      loaded && loaded.length ? h('button', { type: 'button', class: 'button small ghost', text: 'Download all', onclick: function () { downloadAll(p, loaded); } }) : null
+      loaded && loaded.length ? h('button', { type: 'button', class: 'button small ghost', text: 'Download all', onclick: function () { downloadAll(p, loaded); } }) : null,
+      p.ProEasePlus_Company_ID ? h('button', { type: 'button', class: 'button small ghost', text: 'Refresh counts from ProEase+', onclick: function () { loadSummary(p); } }) : null
     ]);
     var kids = [bar];
     if (templateErrors[p.Project_ID]) kids.push(h('p', { class: 'setup-problems', text: templateErrors[p.Project_ID] }));
-    kids.push(h('p', { class: 'muted', text: 'The template list always comes from the current ProEase+ version. Download the blanks, send them to the customer by email or WhatsApp, then mark each one Sent. Choose the filled files when they come back.' }));
+    kids.push(h('p', { class: 'muted', text: 'The list comes from the current ProEase+ version. Download the blanks, send them to the customer by email or WhatsApp, then mark each one Sent. When the filled files come back, choose them all at once below; ProEase+ recognises each file by its template.' }));
     if (!list.length) kids.push(h('div', { class: 'empty', text: 'Load the blank templates to start the checklist.' }));
-    list.forEach(function (x) { kids.push(fileRow(p, x)); });
+    list.forEach(function (x) { kids.push(fileRow(p, x, sum)); });
+    kids.push(uploadBox(p));
     return card('Master files', 'Data import checklist', kids);
+  }
+  function templatesPath(p) {
+    var path = Core.API.templates + '?include=files';
+    if (!p.ProEasePlus_Company_ID) {
+      var intake = intakeOf(p), answers = intake ? (json(intake.Answers_JSON, {}).answers || {}) : {}, c = Core.prefillCompany(answers, quoteOf(p) || {}, p).country;
+      if (c) path += '&country=' + c;
+    }
+    return path;
   }
   function loadTemplates(p) {
     templateErrors[p.Project_ID] = '';
     run('Loading the template list', function (onStatus) {
-      return plus(p, 'templates.read', {}, { path: Core.API.templates, retries5xx: 2 }, onStatus).then(function (r) {
+      return plus(p, 'labs:templates', {}, { path: templatesPath(p), retries5xx: 2 }, onStatus).then(function (r) {
         var list = Core.normaliseTemplates(r.data);
         if (!list.length) throw new Error('ProEase+ returned no templates.');
         templates[p.Project_ID] = list;
       });
     }, render);
   }
+  function loadSummary(p) {
+    run('Reading the counts from ProEase+', function (onStatus) {
+      return plus(p, 'labs:summary', {}, { path: Core.API.summary, retries5xx: 2 }, onStatus).then(function (r) { summaries[p.Project_ID] = Core.summariseCompany(r.data); });
+    }, render);
+  }
   function download(p, tpl, onStatus) {
-    return plus(p, 'templates.read', {}, function (t) { return { url: Core.templateUrl(t.baseUrl, tpl), blob: true, retries5xx: 2 }; }, onStatus).then(function (r) {
-      saveBlob(r.data, Core.safeFilename(tpl.filename, Core.safeFilename(tpl.key, 'template') + '.xlsx'));
+    if (tpl.fileBase64) { saveBlob(Core.base64ToBlob(tpl.fileBase64), tpl.fileName); return Promise.resolve(); }
+    return plus(p, 'labs:templates', {}, function (t) { return { url: Core.templateUrl(t.baseUrl, tpl.key), blob: true, retries5xx: 2 }; }, onStatus).then(function (r) {
+      saveBlob(r.data, Core.safeFilename(tpl.fileName, Core.safeFilename(tpl.key, 'template') + '.xlsx'));
     });
   }
   function downloadAll(p, list) {
@@ -321,8 +348,8 @@
   function setFile(p, tpl, fields, msg) {
     return run(msg || 'Saving', function () { return sheet('adminSetupFile', Object.assign({ projectId: p.Project_ID, template: tpl.key, name: tpl.name }, fields)); }, function () { reload(); });
   }
-  function fileRow(p, x) {
-    var row = x.row, tpl = x.tpl, k = key(p, tpl.key), auto = row.status === 'Previewed' || row.status === 'Imported';
+  function fileRow(p, x, sum) {
+    var row = x.row, tpl = x.tpl, auto = row.status === 'Previewed' || row.status === 'Imported';
     var select = h('select', { 'aria-label': 'Status of ' + x.name }, [].concat(auto ? [opt(row.status, row.status + ' (automatic)', { disabled: true })] : [], ['Not sent', 'Sent', 'Received'].concat(row.status === 'Imported' || row.status === 'Checked' ? ['Checked'] : []).map(function (s) { return opt(s, s); })));
     select.value = row.status || 'Not sent';
     select.addEventListener('change', function () { if (select.value !== row.status) setFile(p, tpl, { status: select.value }); });
@@ -330,41 +357,51 @@
     note.addEventListener('change', function () { if (note.value !== (row.note || '')) setFile(p, tpl, { note: note.value }); });
     var dates = [['Sent', row.sentAt], ['Received', row.receivedAt], ['Previewed', row.previewedAt], ['Imported', row.importedAt], ['Checked', row.checkedAt]].filter(function (d) { return d[1]; })
       .map(function (d) { return d[0] + ' ' + day(d[1]); }).join(' · ');
+    var inPlus = sum && sum.counts && sum.counts[x.key] != null ? sum.counts[x.key] + ' in ProEase+' : '';
     var head = h('div', { class: 'setup-file-head' }, [
-      h('div', null, [h('strong', { text: x.name }), h('small', { text: x.key !== x.name ? x.key : '' })]),
+      h('div', null, [h('strong', { text: x.name }), h('small', { text: x.key !== x.name ? x.key : '' }), inPlus ? h('small', { class: 'setup-count', text: inPlus }) : null]),
       h('span', { class: 'badge ' + (row.status === 'Imported' || row.status === 'Checked' ? 'live' : row.status === 'Previewed' ? 'quoted' : 'new'), text: row.status || 'Not sent' })
     ]);
     var controls = h('div', { class: 'setup-inline' }, [select, note]);
-    if (templates[p.Project_ID]) controls.appendChild(h('button', { type: 'button', class: 'button small ghost', text: 'Download blank', onclick: function () { run('Downloading ' + x.name, function (s) { return download(p, tpl, s); }); } }));
-    var box = h('article', { class: 'setup-file' }, [head, dates ? h('p', { class: 'muted', text: dates }) : null, controls]);
-    // upload, preview, apply
-    var chosen = picked[k], pv = previews[k];
-    var input = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', 'aria-label': 'Filled file for ' + x.name, disabled: !p.ProEasePlus_Company_ID });
+    if (tpl.fileName) controls.appendChild(h('button', { type: 'button', class: 'button small ghost', text: 'Download blank', onclick: function () { run('Downloading ' + x.name, function (s) { return download(p, tpl, s); }); } }));
+    return h('article', { class: 'setup-file' }, [head, tpl.description ? h('p', { class: 'muted', text: tpl.description }) : null, dates ? h('p', { class: 'muted', text: dates }) : null, controls]);
+  }
+
+  /* --- choose files, preview, apply (one ProEase+ preview covers every file chosen) --- */
+  function uploadBox(p) {
+    var chosen = picked[p.Project_ID] || [], pv = previews[p.Project_ID];
+    var input = h('input', { type: 'file', multiple: true, accept: '.xlsx', 'aria-label': 'Filled master files', disabled: !p.ProEasePlus_Company_ID });
     input.addEventListener('change', function () {
-      var f = input.files && input.files[0]; delete previews[k];
-      if (f && f.size > MAX_FILE) { status('That file is ' + size(f.size) + '. Files over 10 MB are not accepted here.', 'error'); input.value = ''; delete picked[k]; render(); return; }
-      if (f) picked[k] = f; else delete picked[k];
+      var files = [].slice.call(input.files || []); delete previews[p.Project_ID];
+      var big = files.filter(function (f) { return f.size > MAX_FILE; });
+      if (big.length) { status(big[0].name + ' is ' + size(big[0].size) + '. ProEase+ accepts files up to 5 MB.', 'error'); input.value = ''; delete picked[p.Project_ID]; render(); return; }
+      if (files.length > MAX_FILES) { status('ProEase+ takes at most ' + MAX_FILES + ' files at once.', 'error'); input.value = ''; delete picked[p.Project_ID]; render(); return; }
+      if (files.length) picked[p.Project_ID] = files; else delete picked[p.Project_ID];
       render();
     });
-    var previewBtn = h('button', { type: 'button', class: 'button small primary', text: 'Preview', disabled: !chosen || !p.ProEasePlus_Company_ID, onclick: function () { preview(p, tpl, chosen); } });
-    var up = h('div', { class: 'setup-inline' }, [input, previewBtn, chosen ? h('small', { class: 'muted', text: chosen.name + ' · ' + size(chosen.size) }) : null]);
-    if (!p.ProEasePlus_Company_ID) up.appendChild(h('small', { class: 'muted', text: 'Create the ProEase+ company first.' }));
-    box.appendChild(up);
-    if (pv) box.appendChild(previewPanel(p, tpl, pv));
+    var btn = h('button', { type: 'button', class: 'button small primary', text: 'Preview ' + (chosen.length > 1 ? chosen.length + ' files' : 'file'), disabled: !chosen.length || !p.ProEasePlus_Company_ID, onclick: function () { preview(p, chosen); } });
+    var box = h('div', { class: 'setup-upload' }, [
+      h('h5', { text: 'Filled files' }),
+      h('div', { class: 'setup-inline' }, [input, btn]),
+      chosen.length ? h('small', { class: 'muted', text: chosen.map(function (f) { return f.name + ' (' + size(f.size) + ')'; }).join(' · ') }) : null,
+      p.ProEasePlus_Company_ID ? null : h('small', { class: 'muted', text: 'Create the ProEase+ company first.' }),
+      h('small', { class: 'muted', text: 'Nothing is saved until you press Apply. The preview lasts 30 minutes, and is lost if the ProEase+ server restarts; if that happens, preview again.' })
+    ]);
+    if (pv) box.appendChild(previewPanel(p, pv));
     return box;
   }
 
-  function preview(p, tpl, file) {
-    var k = key(p, tpl.key);
-    run('Previewing ' + tpl.name, function (onStatus) {
-      return plus(p, 'import.preview', { template: tpl.key }, function () {
-        var form = new FormData(); form.append('companyId', p.ProEasePlus_Company_ID); form.append('template', tpl.key); form.append('file', file, file.name);
+  function preview(p, files) {
+    run('Previewing ' + files.length + ' file' + (files.length > 1 ? 's' : ''), function (onStatus) {
+      return plus(p, 'labs:import:preview', {}, function () {
+        var form = new FormData(); files.forEach(function (f) { form.append('files', f, f.name); });
         return { path: Core.API.preview, method: 'POST', form: form, retries5xx: 2 };
       }, onStatus).then(function (r) {
         var summary = Core.summarisePreview(r.data);
-        previews[k] = { summary: summary, conf: { warnings: false, overwrite: false }, file: file };
-        // Only the four counts leave this page for the sheet. Rows, messages and file names stay here.
-        return sheet('adminSetupRecord', { projectId: p.Project_ID, template: tpl.key, name: tpl.name, kind: 'preview', counts: summary.counts });
+        if (!summary.previewId) throw new Error('ProEase+ did not return a preview ID.');
+        previews[p.Project_ID] = { summary: summary, conf: { warnings: false, overwrite: false } };
+        // Only counts leave this page for the sheet. Rows, messages and file names stay here.
+        return sheet('adminSetupRecord', Object.assign({ projectId: p.Project_ID, kind: 'preview' }, Core.previewRecord(summary)));
       });
     }, function () { reload(); });
   }
@@ -373,56 +410,86 @@
     if (!list.length) return null;
     var shown = list.slice(0, 50);
     return h('details', { class: 'setup-issues ' + cls, open: cls === 'error' ? 'open' : null }, [h('summary', { text: title + ' (' + list.length + ')' }),
-      h('ul', null, shown.map(function (i) { return h('li', { text: [i.row ? 'Row ' + i.row : '', i.column, i.message].filter(Boolean).join(' · ') }); }).concat(list.length > 50 ? [h('li', { text: '… and ' + (list.length - 50) + ' more. The error report has them all.' })] : []))]);
+      h('ul', null, shown.map(function (t) { return h('li', { text: t }); }).concat(list.length > 50 ? [h('li', { text: '… and ' + (list.length - 50) + ' more. The problem report has them all.' })] : []))]);
   }
-  function previewPanel(p, tpl, pv) {
+  function rowIssues(f) {
+    var out = [];
+    f.rows.forEach(function (r) { r.errors.forEach(function (e) { out.push(['Row ' + r.row, r.key, e.column, e.message].filter(Boolean).join(' · ')); }); });
+    return f.fileErrors.concat(out);
+  }
+  function previewPanel(p, pv) {
     var c = pv.summary.counts, panel = h('div', { class: 'setup-preview' });
     function draw() {
       panel.textContent = '';
       var gate = Core.applyGate(pv.summary, pv.conf);
-      panel.appendChild(h('div', { class: 'setup-tiles' }, [tile('Rows to add', c.add), tile('Rows to overwrite', c.overwrite, c.overwrite ? 'warn' : ''), tile('Errors', c.errors, c.errors ? 'bad' : ''), tile('Warnings', c.warnings, c.warnings ? 'warn' : '')]));
-      [issues('Errors', pv.summary.errors, 'error'), issues('Warnings', pv.summary.warnings, 'warning')].forEach(function (n) { if (n) panel.appendChild(n); });
-      if (c.errors || c.warnings) panel.appendChild(h('button', { type: 'button', class: 'button small ghost', text: 'Download error report', onclick: function () { saveBlob(new Blob([Core.errorReportCsv(pv.summary, tpl.name)], { type: 'text/csv;charset=utf-8' }), Core.safeFilename(tpl.key, 'template') + '-error-report.csv'); } }));
+      panel.appendChild(h('div', { class: 'setup-tiles' }, [tile('Rows to add', c.add), tile('Rows to overwrite', c.overwrite, c.overwrite ? 'warn' : ''), tile('Unchanged', c.unchanged), tile('Problems', c.errors, c.errors ? 'bad' : ''), tile('Warnings', c.warnings, c.warnings ? 'warn' : '')]));
+      pv.summary.unreadable.forEach(function (u) { panel.appendChild(h('p', { class: 'setup-problems', text: (u.fileName ? u.fileName + ': ' : '') + u.error })); });
+      pv.summary.files.forEach(function (f) {
+        var fc = f.counts;
+        panel.appendChild(h('div', { class: 'setup-preview-file' }, [
+          h('strong', { text: f.label + (f.fileName ? ' · ' + f.fileName : '') }),
+          h('small', { class: 'muted', text: fc.add + ' to add · ' + fc.overwrite + ' to overwrite · ' + fc.unchanged + ' unchanged · ' + (fc.errors + f.fileErrors.length) + ' with problems' }),
+          issues('Problems', rowIssues(f), 'error'), issues('Warnings', f.warnings, 'warning'),
+          f.rowsTruncated ? h('small', { class: 'muted', text: 'Only the first 1000 rows are listed here.' }) : null,
+          fc.errors ? h('button', { type: 'button', class: 'button small ghost', text: 'Download problem report (.xlsx)', onclick: function () { downloadReport(p, pv, f); } }) : null
+        ]));
+      });
+      if (c.errors || c.warnings) panel.appendChild(h('button', { type: 'button', class: 'button small ghost', text: 'Download quick list (.csv)', onclick: function () { saveBlob(new Blob([Core.errorReportCsv(pv.summary)], { type: 'text/csv;charset=utf-8' }), 'import-problems.csv'); } }));
       if (gate.needsWarningConfirm) panel.appendChild(h('label', { class: 'pay-check' }, [h('input', { type: 'checkbox', checked: pv.conf.warnings, onchange: function (e) { pv.conf.warnings = e.target.checked; draw(); } }), 'I have read the ' + c.warnings + ' warning(s) and want to go on']));
       if (gate.needsOverwriteConfirm) panel.appendChild(h('label', { class: 'pay-check' }, [h('input', { type: 'checkbox', checked: pv.conf.overwrite, onchange: function (e) { pv.conf.overwrite = e.target.checked; draw(); } }), 'I understand ' + c.overwrite + ' existing row(s) in ProEase+ will be overwritten']));
       panel.appendChild(h('div', { class: 'setup-inline' }, [
-        h('button', { type: 'button', class: 'button small primary', text: 'Apply import', disabled: !gate.canApply, onclick: function () { apply(p, tpl, pv); } }),
+        h('button', { type: 'button', class: 'button small primary', text: 'Apply import', disabled: !gate.canApply, onclick: function () { apply(p, pv); } }),
         gate.canApply ? null : h('small', { class: 'muted', text: gate.reasons.join(' ') })
       ]));
     }
     draw(); return panel;
   }
-  function apply(p, tpl, pv) {
-    var gate = Core.applyGate(pv.summary, pv.conf), k = key(p, tpl.key);
+  function downloadReport(p, pv, f) {
+    run('Fetching the problem report', function (onStatus) {
+      return plus(p, 'labs:import:report', {}, function () { return { path: Core.API.report + '?id=' + encodeURIComponent(pv.summary.previewId) + '&template=' + encodeURIComponent(f.templateId), blob: true, retries5xx: 2 }; }, onStatus).then(function (r) {
+        saveBlob(r.data, Core.safeFilename('proease-' + f.templateId + '-problems.xlsx', 'problems.xlsx'));
+      });
+    });
+  }
+  function apply(p, pv) {
+    var gate = Core.applyGate(pv.summary, pv.conf), pid = p.Project_ID;
     if (!gate.canApply) return;
-    if (pv.summary.counts.overwrite > 0 && !window.confirm('Overwrite ' + pv.summary.counts.overwrite + ' existing row(s) in ProEase+ for "' + tpl.name + '"?\n\nLabs cannot undo this.')) return;
+    if (pv.summary.counts.overwrite > 0 && !window.confirm('Overwrite ' + pv.summary.counts.overwrite + ' existing row(s) in ProEase+?\n\nLabs cannot undo this.')) return;
     var sent = false, answer = null;
-    function record(outcome) { return sheet('adminSetupRecord', { projectId: p.Project_ID, template: tpl.key, name: tpl.name, kind: 'apply', outcome: outcome, confirmWarnings: pv.conf.warnings, confirmOverwrite: pv.conf.overwrite }); }
-    run('Importing ' + tpl.name, function (onStatus) {
-      return plus(p, 'import.apply', { template: tpl.key, confirmWarnings: pv.conf.warnings, confirmOverwrite: pv.conf.overwrite }, function () {
+    function record(outcome, results) { return sheet('adminSetupRecord', { projectId: pid, kind: 'apply', previewId: pv.summary.previewId, outcome: outcome, results: results || [], confirmWarnings: pv.conf.warnings, confirmOverwrite: pv.conf.overwrite }); }
+    run('Importing', function (onStatus) {
+      return plus(p, 'labs:import:apply', { previewId: pv.summary.previewId, confirmWarnings: pv.conf.warnings, confirmOverwrite: pv.conf.overwrite }, function () {
         sent = true;
-        var form = new FormData(); form.append('companyId', p.ProEasePlus_Company_ID); form.append('template', tpl.key); form.append('file', pv.file, pv.file.name);
-        form.append('confirmWarnings', String(pv.conf.warnings)); form.append('confirmOverwrite', String(pv.conf.overwrite));
-        return { path: Core.API.apply, method: 'POST', form: form };
+        return { path: Core.API.apply, method: 'POST', json: Core.applyBody(pv.summary, pv.conf) };
       }, onStatus).then(function (r) {
-        answer = r.data;
-        return record('applied').catch(function (e) { e.noRetry = true; e.message = 'The import went through in ProEase+, but Labs could not save the result (' + e.message + '). Do not apply it again. Sync, then preview the file to check.'; throw e; });
+        answer = Core.applyResults(r.data);
+        return record('applied', answer.results.map(function (x) { return { template: x.template, written: x.written }; })).catch(function (e) { e.noRetry = true; e.message = 'The import went through in ProEase+, but Labs could not save the result (' + e.message + '). Do not apply it again. Sync, then use "Refresh counts from ProEase+".'; throw e; });
       }, function (err) {
         if (!sent || err.waking) throw err;   // nothing reached ProEase+: the preview is still valid, Retry is safe
-        // It reached ProEase+. The answer decides what we log; either way a new preview is needed before another apply.
+        var fail = Core.applyFailure(err);
+        err.noRetry = true; err.message = fail.message;
+        if (fail.kind === 'confirm') {
+          // ProEase+ would overwrite rows and wants an explicit confirm. Nothing was saved, so nothing is recorded.
+          err.message = fail.message + ' Tick the overwrite box and press Apply again.';
+          render(); throw err;
+        }
         var outcome = err.status ? 'failed' : 'unknown';
-        err.noRetry = true;
-        err.message += outcome === 'unknown' ? ' The result is not known: preview the file again. Rows that were already imported will show as rows to overwrite.' : ' Nothing was recorded as imported. Preview the file again before trying once more.';
-        delete previews[k];
+        if (!err.status) err.message += ' The result is not known: preview the files again. Rows that were already imported will show as rows to overwrite.';
+        else if (fail.kind === 'other' || fail.kind === 'has_errors') err.message += ' Nothing was recorded as imported. Preview the files again before trying once more.';
+        if (outcome === 'unknown' || fail.kind === 'preview_again' || fail.kind === 'applied_already' || fail.kind === 'has_errors' || fail.kind === 'other') delete previews[pid];
         function failed() { render(); reload(); throw err; }
         return record(outcome).then(failed, failed);
       });
     }, function () {
-      var done = answer ? Core.summarisePreview(answer).counts : null;
-      delete previews[k]; delete picked[k];
-      A.message('Imported "' + tpl.name + '"' + (done && (done.add || done.overwrite) ? ': ' + done.add + ' added, ' + done.overwrite + ' overwritten.' : '.'), 'success');
+      var n = answer ? answer.saved : 0;
+      delete previews[pid]; delete picked[pid];
+      A.message(answer && answer.applied ? 'Imported: ' + n + ' row(s) saved in ProEase+.' : 'ProEase+ saved nothing.', answer && answer.applied ? 'success' : 'error');
       reload();
+      loadSummaryQuiet(p);
     });
+  }
+  function loadSummaryQuiet(p) {
+    plus(p, 'labs:summary', {}, { path: Core.API.summary }).then(function (r) { summaries[p.Project_ID] = Core.summariseCompany(r.data); render(); }, function () {});
   }
 
   /* --- history --- */
@@ -464,13 +531,21 @@
     box.push(note, btn); refresh();
     return card('Ready for customer', 'Owner only. Checks payment, imports and the owner invite, tells ProEase+, then moves the project to Go-live.', box);
   }
+  /** Status call. Labs builds the body (status, stage text, target date, contact line) and signs the token; this page only sends it. */
   function statusChange(p, to, checklistTicks) {
     function record() { return sheet('adminSetupStatusDone', { projectId: p.Project_ID, status: to }); }
     run(to === 'ready' ? 'Marking ready in ProEase+' : 'Setting back to Setup in ProEase+', function (onStatus) {
-      return plus(p, 'company.status', { status: to, checklist: checklistTicks }, { path: Core.API.status, method: 'POST', json: { companyId: p.ProEasePlus_Company_ID, status: to } }, onStatus).then(function () {
+      return plus(p, 'labs:status', { status: to, checklist: checklistTicks }, function (t) { return { path: Core.API.status, method: 'POST', json: t.statusBody }; }, onStatus).then(function () {
         return record();
       });
     }, function (r) { A.message(r.message, 'success'); delete ticks[p.Project_ID]; reload(); });
+  }
+  /** Sends the current stage text, target date and contact line to the customer's setup-in-progress screen. */
+  function pushStage(p, then) {
+    if (!p.ProEasePlus_Company_ID) { if (then) then(); return; }
+    run('Updating the customer\'s setup screen in ProEase+', function (onStatus) {
+      return plus(p, 'labs:status', {}, function (t) { return { path: Core.API.status, method: 'POST', json: t.statusBody }; }, onStatus);
+    }, function () { if (then) then(); });
   }
 
   /* --- timeline --- */
@@ -491,7 +566,7 @@
     el('setup-months').addEventListener('input', syncTarget); el('setup-start').addEventListener('input', syncTarget);
   });
   document.addEventListener('proease:data', function () { if (A && A.isOwner()) { if (selected && !project()) selected = ''; render(); } });
-  document.addEventListener('proease:signout', function () { selected = ''; templates = {}; templateErrors = {}; previews = {}; picked = {}; ticks = {}; if (el('setup-detail')) { el('setup-detail').textContent = ''; el('setup-list').textContent = ''; } });
+  document.addEventListener('proease:signout', function () { selected = ''; templates = {}; templateErrors = {}; previews = {}; picked = {}; summaries = {}; ticks = {}; if (el('setup-detail')) { el('setup-detail').textContent = ''; el('setup-list').textContent = ''; } });
   window.ProEaseSetup = {
     open: function (projectId) {
       var proj = (S().projects || []).filter(function (p) { return p.Project_ID === projectId; })[0];

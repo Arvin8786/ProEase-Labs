@@ -1,6 +1,6 @@
 // Node harness for customer setup: signed ProEase+ tokens, project stages, the master-file checklist, import log and
 // the "ready for customer" gate. Runs apps-script/*.gs against in-memory Google service mocks. ProEase+ is played by an
-// independent JWT verifier written here (it shares only the secret and the documented contract with Setup.gs).
+// independent verifier written here from server/labs/token.ts in the ProEase_Plus repo (it shares only the secret and the documented contract with Setup.gs).
 // Run: node tools/test_setup.js
 const fs = require('fs'), vm = require('vm'), crypto = require('crypto'), assert = require('assert');
 const root = __dirname + '/../apps-script/';
@@ -61,16 +61,28 @@ let pass = 0; const t = (name, fn) => { try { fn(); pass++; console.log('ok  ' +
 /* --- ProEase+ side: an independent verifier for the documented token contract --- */
 const SECRET = crypto.randomBytes(32).toString('hex');
 const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-function verify(token, secret, expectScope, nowSec) {
-  const parts = String(token).split('.'); if (parts.length !== 3) throw new Error('shape');
-  const sig = b64u(crypto.createHmac('sha256', secret).update(parts[0] + '.' + parts[1]).digest());
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(parts[2]))) throw new Error('bad signature');
-  const head = JSON.parse(Buffer.from(parts[0], 'base64').toString()), claims = JSON.parse(Buffer.from(parts[1], 'base64').toString());
-  if (head.alg !== 'HS256' || head.typ !== 'JWT') throw new Error('bad header');
-  if (claims.iss !== 'proease-labs' || claims.aud !== 'proease-plus') throw new Error('bad iss/aud');
-  if ((nowSec || Date.now() / 1000) >= claims.exp) throw new Error('expired');
-  if (expectScope && claims.scope !== expectScope) throw new Error('wrong scope');
-  return claims;
+const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary'];
+const usedNonces = new Set();
+/** Mirrors verifyLabsToken in server/labs/token.ts: "<payload>.<signature>", HMAC over the payload text exactly as sent. */
+function verify(token, secret, expectScope, nowMs, opts) {
+  const parts = String(token).split('.'); if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error('shape');
+  if (/[=+\/]/.test(parts[0] + parts[1])) throw new Error('not base64url without padding');
+  if (String(token).length > 2048) throw new Error('too long');
+  const want = crypto.createHmac('sha256', secret).update(parts[0]).digest(), got = Buffer.from(parts[1], 'base64url');
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) throw new Error('bad signature');
+  const c = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')), now = nowMs || Date.now();
+  if (!SCOPES.includes(c.scope)) throw new Error('bad scope');
+  if (!Number.isFinite(c.issuedAt) || !Number.isFinite(c.expiresAt)) throw new Error('bad times');
+  if (typeof c.nonce !== 'string' || c.nonce.length < 16 || c.nonce.length > 100) throw new Error('bad nonce');
+  if (c.companyId === undefined && c.labsProjectCode === undefined) throw new Error('no company or project');
+  if (c.companyId !== undefined && (typeof c.companyId !== 'string' || !c.companyId || c.companyId.length > 100)) throw new Error('bad companyId');
+  if (c.labsProjectCode !== undefined && (typeof c.labsProjectCode !== 'string' || !c.labsProjectCode || c.labsProjectCode.length > 60)) throw new Error('bad labsProjectCode');
+  if (c.expiresAt <= now) throw new Error('expired');
+  if (c.issuedAt > now + 60000) throw new Error('not yet valid');
+  if (c.expiresAt - c.issuedAt > 600000) throw new Error('lifetime too long');
+  if (expectScope && c.scope !== expectScope) throw new Error('wrong scope');
+  if (!(opts && opts.keepNonce)) { if (usedNonces.has(c.nonce)) throw new Error('reused'); usedNonces.add(c.nonce); }
+  return c;
 }
 
 /* --- fixtures --- */
@@ -101,7 +113,7 @@ const SENTINELS = ['SENTINEL-NRIC-900101-14-5678', 'SENTINEL-Siti Binti Ahmad', 
 /* ================= signing secret ================= */
 t('no token can be minted until LABS_SIGNING_SECRET is set', () => {
   const a = approve(); assert.ok(a.ok, JSON.stringify(a));
-  const r = admin('adminSetupToken', { projectId: a.project.Project_ID, scope: 'templates.read' });
+  const r = admin('adminSetupToken', { projectId: a.project.Project_ID, scope: 'labs:templates' });
   assert.strictEqual(r.ok, false); assert.match(r.message, /signing secret is not set/i);
 });
 t('menu: set signing secret stores it in Script Properties only, refuses short ones and never shows it back', () => {
@@ -171,44 +183,54 @@ t('approve can reuse an existing project row, creating none', () => {
 /* ================= tokens ================= */
 const adm = (action, data) => admin(action, data);
 const tokenFor = (id, scope, extra) => admin('adminSetupToken', Object.assign({ projectId: id, scope }, extra || {}));
-t('a token is a valid HS256 JWT for one project and one scope, valid 10 minutes', () => {
-  const r = tokenFor(P1.Project_ID, 'templates.read'); assert.ok(r.ok, JSON.stringify(r));
-  const c = verify(r.token, SECRET, 'templates.read');
-  assert.strictEqual(c.exp - c.iat, 600); assert.strictEqual(r.expiresIn, 600);
-  assert.strictEqual(c.project, P1.Project_Code); assert.strictEqual(c.company, P1.Project_Code); assert.strictEqual(c.sub, c.company);
-  assert.ok(Math.abs(c.iat - Date.now() / 1000) < 5); assert.ok(c.jti);
-  assert.strictEqual(r.baseUrl, 'https://proease-plus.example.com'); assert.strictEqual(r.scope, 'templates.read');
+t('a token is "<payload>.<signature>" (not a JWT): ms times, 10 minutes, nonce, base64url without padding', () => {
+  const r = tokenFor(P1.Project_ID, 'labs:templates'); assert.ok(r.ok, JSON.stringify(r));
+  assert.strictEqual(r.token.split('.').length, 2, 'two parts, not three');
+  const c = verify(r.token, SECRET, 'labs:templates');
+  assert.deepStrictEqual(Object.keys(c).sort(), ['expiresAt', 'issuedAt', 'labsProjectCode', 'nonce', 'scope']);
+  assert.strictEqual(c.expiresAt - c.issuedAt, 600000); assert.strictEqual(r.expiresIn, 600);
+  assert.ok(Math.abs(c.issuedAt - Date.now()) < 5000, 'epoch milliseconds'); assert.ok(c.issuedAt > 1e12);
+  assert.ok(c.nonce.length >= 16 && /^[A-Za-z0-9_-]+$/.test(c.nonce));
+  assert.strictEqual(r.baseUrl, 'https://proease-plus.example.com'); assert.strictEqual(r.scope, 'labs:templates');
   assert.ok(!Object.keys(r).includes('secret'));
+  // The payload is exactly what is signed, byte for byte, as base64url without "=" padding.
+  const [payload, sig] = r.token.split('.');
+  assert.strictEqual(sig, crypto.createHmac('sha256', SECRET).update(payload).digest('base64url'));
+  assert.strictEqual(payload, Buffer.from(JSON.stringify(c)).toString('base64url'));
+  assert.ok(!/=/.test(r.token));
 });
-t('the signature fails with another secret, and the token expires after 10 minutes', () => {
-  const r = tokenFor(P1.Project_ID, 'templates.read');
-  assert.throws(() => verify(r.token, 'x'.repeat(40), 'templates.read'), /bad signature/);
-  assert.throws(() => verify(r.token, SECRET, 'templates.read', Date.now() / 1000 + 601), /expired/);
-  assert.doesNotThrow(() => verify(r.token, SECRET, 'templates.read', Date.now() / 1000 + 590));
-  assert.throws(() => verify(r.token, SECRET, 'company.create'), /wrong scope/);
-  const p = r.token.split('.'); const forged = p[0] + '.' + b64u(JSON.stringify(Object.assign(JSON.parse(Buffer.from(p[1], 'base64').toString()), { scope: 'import.apply' }))) + '.' + p[2];
-  assert.throws(() => verify(forged, SECRET), /bad signature/);
+t('the signature fails with another secret, the token expires after 10 minutes, and a tampered payload is refused', () => {
+  const r = tokenFor(P1.Project_ID, 'labs:templates');
+  assert.throws(() => verify(r.token, 'x'.repeat(40), 'labs:templates', 0, { keepNonce: true }), /bad signature/);
+  assert.throws(() => verify(r.token, SECRET, 'labs:templates', Date.now() + 601000, { keepNonce: true }), /expired/);
+  assert.doesNotThrow(() => verify(r.token, SECRET, 'labs:templates', Date.now() + 590000, { keepNonce: true }));
+  assert.throws(() => verify(r.token, SECRET, 'labs:company', 0, { keepNonce: true }), /wrong scope/);
+  const p = r.token.split('.'); const forged = b64u(JSON.stringify(Object.assign(JSON.parse(Buffer.from(p[0], 'base64url').toString()), { scope: 'labs:import:apply' }))) + '.' + p[1];
+  assert.throws(() => verify(forged, SECRET, '', 0, { keepNonce: true }), /bad signature/);
+  assert.throws(() => verify(p[0] + '.' + p[1] + '.x', SECRET, '', 0, { keepNonce: true }), /shape/, 'a three-part JWT shape is not accepted');
 });
-t('every token is unique (jti) and unknown scopes are refused', () => {
-  const a = verify(tokenFor(P1.Project_ID, 'templates.read').token, SECRET), b = verify(tokenFor(P1.Project_ID, 'templates.read').token, SECRET);
-  assert.notStrictEqual(a.jti, b.jti);
-  for (const s of ['', 'admin', 'company.delete', 'import', 'company.create ']) assert.match(tokenFor(P1.Project_ID, s).message, /unknown token scope/i);
+t('every token has its own nonce (the server accepts each once) and unknown or old-style scopes are refused', () => {
+  const a = verify(tokenFor(P1.Project_ID, 'labs:templates').token, SECRET), b = verify(tokenFor(P1.Project_ID, 'labs:templates').token, SECRET);
+  assert.notStrictEqual(a.nonce, b.nonce);
+  const seen = new Set(); for (let i = 0; i < 200; i++) seen.add(verify(tokenFor(P1.Project_ID, 'labs:templates').token, SECRET).nonce); assert.strictEqual(seen.size, 200);
+  for (const s of ['', 'admin', 'labs:delete', 'labs', 'company.create', 'templates.read', 'import.apply', 'company.status', 'import.preview', 'labs:company ']) assert.match(tokenFor(P1.Project_ID, s).message, /unknown token scope/i, s);
+  assert.deepStrictEqual(Array.from(run('SETUP_.SCOPES')), SCOPES);
 });
 t('only the owner can mint: workers, anonymous callers and a spoofed role are refused', () => {
-  assert.strictEqual(tokenFor(P1.Project_ID, 'templates.read').ok, true);
-  assert.strictEqual(admin('adminSetupToken', { projectId: P1.Project_ID, scope: 'templates.read' }, worker).error, 'FORBIDDEN');
-  assert.strictEqual(admin('adminSetupToken', { projectId: P1.Project_ID, scope: 'templates.read' }, 'nope').error, 'UNAUTHORIZED');
-  assert.strictEqual(post({ action: 'adminSetupToken', projectId: P1.Project_ID, scope: 'templates.read' }).error, 'UNAUTHORIZED');
-  assert.strictEqual(admin('adminSetupToken', { projectId: P1.Project_ID, scope: 'templates.read', sessionRole: 'owner' }, worker).error, 'FORBIDDEN');
-  assert.throws(() => run('setupToken_')({ sessionRole: 'worker', projectId: P1.Project_ID, scope: 'templates.read' }), /only the owner/i);
+  assert.strictEqual(tokenFor(P1.Project_ID, 'labs:templates').ok, true);
+  assert.strictEqual(admin('adminSetupToken', { projectId: P1.Project_ID, scope: 'labs:templates' }, worker).error, 'FORBIDDEN');
+  assert.strictEqual(admin('adminSetupToken', { projectId: P1.Project_ID, scope: 'labs:templates' }, 'nope').error, 'UNAUTHORIZED');
+  assert.strictEqual(post({ action: 'adminSetupToken', projectId: P1.Project_ID, scope: 'labs:templates' }).error, 'UNAUTHORIZED');
+  assert.strictEqual(admin('adminSetupToken', { projectId: P1.Project_ID, scope: 'labs:templates', sessionRole: 'owner' }, worker).error, 'FORBIDDEN');
+  assert.throws(() => run('setupToken_')({ sessionRole: 'worker', projectId: P1.Project_ID, scope: 'labs:templates' }), /only the owner/i);
   for (const a of run('SETUP_ADMIN_ACTIONS_')) assert.strictEqual(admin(a, { projectId: P1.Project_ID }, worker).error, 'FORBIDDEN', a);
 });
 t('no token for a project that is not approved, or has no ProEase+ address', () => {
-  assert.match(tokenFor('does-not-exist', 'templates.read').message, /project not found/i);
+  assert.match(tokenFor('does-not-exist', 'labs:templates').message, /project not found/i);
   sheets['Project_Links'].rows.push(run('projectHeaders_')().map(h => ({ Project_ID: 'plain', Project_Name: 'Plain', Status: 'Live' })[h] || ''));
-  assert.match(tokenFor('plain', 'templates.read').message, /approve this project/i);
+  assert.match(tokenFor('plain', 'labs:templates').message, /approve this project/i);
   const saved = sheets['Company_Profile'].rows.pop(); run('clearCache')();
-  assert.match(tokenFor(P1.Project_ID, 'templates.read').message, /ProEase\+ server address/i);
+  assert.match(tokenFor(P1.Project_ID, 'labs:templates').message, /ProEase\+ server address/i);
   sheets['Company_Profile'].rows.push(saved); run('clearCache')();
 });
 t('the address must be https, can be set per project and loses its trailing slash', () => {
@@ -218,26 +240,36 @@ t('the address must be https, can be set per project and loses its trailing slas
   for (const bad of ['http://x.example.com', 'javascript:alert(1)', 'https://', 'ftp://x', 'https://x.example.com@evil.com', 'https://a b.com']) assert.throws(() => f(bad), /https/);
   assert.match(admin('adminSetupUpdate', { projectId: P1.Project_ID, baseUrl: 'http://plain.example.com' }).message, /https/);
 });
-t('company.create is allowed once and only after approval; the company claim is the project code', () => {
-  const r = tokenFor(P1.Project_ID, 'company.create'); assert.ok(r.ok);
-  const c = verify(r.token, SECRET, 'company.create'); assert.strictEqual(c.company, P1.Project_Code);
+t('labs:company carries labsProjectCode ONLY (no company exists yet); it is allowed once and only after approval', () => {
+  const r = tokenFor(P1.Project_ID, 'labs:company'); assert.ok(r.ok);
+  const c = verify(r.token, SECRET, 'labs:company'); assert.strictEqual(c.labsProjectCode, P1.Project_Code); assert.ok(!('companyId' in c));
+  assert.strictEqual(r.labsProjectCode, P1.Project_Code); assert.match(c.labsProjectCode, /^PRJ-\d{4}-\d{3}$/);
 });
-t('scopes that need a company are refused until it exists', () => {
-  for (const s of ['company.status', 'import.preview', 'import.apply']) assert.match(tokenFor(P1.Project_ID, s, { template: 'staff', status: 'ready' }).message, /create the ProEase\+ company first/i);
+t('templates before the company exists carry the project code; every other scope needs the company', () => {
+  assert.strictEqual(verify(tokenFor(P1.Project_ID, 'labs:templates').token, SECRET).labsProjectCode, P1.Project_Code);
+  for (const s of ['labs:status', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:summary']) assert.match(tokenFor(P1.Project_ID, s, { status: 'ready', previewId: 'p'.repeat(12) }).message, /create the ProEase\+ company first/i, s);
 });
 
 /* ================= company ================= */
 t('company: ID format is checked, create must have been started, ID saved once', () => {
   const p = P1.Project_ID; cacheStore.forEach((v, k) => { if (k.indexOf('setup_pending_') === 0) cacheStore.delete(k); });
   assert.match(adm('adminSetupCompanyDone', { projectId: p, companyId: 'c_123' }).message, /no company creation was started/i);
-  assert.ok(tokenFor(p, 'company.create').ok);
+  assert.ok(tokenFor(p, 'labs:company').ok);
   for (const bad of ['', 'a b', '<script>', 'x'.repeat(101), '../etc']) assert.match(adm('adminSetupCompanyDone', { projectId: p, companyId: bad }).message, /unexpected format/i);
   const ok = adm('adminSetupCompanyDone', { projectId: p, companyId: 'cmp_9f3A', companyName: 'Kedai Aisyah Sdn Bhd', email: 'aisyah@x.test', ownerName: SENTINELS[1] });
   assert.ok(ok.ok, JSON.stringify(ok));
   const row = projectRow(p); assert.strictEqual(row.ProEasePlus_Company_ID, 'cmp_9f3A'); assert.strictEqual(row.Setup_Status, 'Setup');
   assert.ok(!sheetText().includes('Kedai Aisyah Sdn Bhd') && !sheetText().includes(SENTINELS[1]), 'company details must not be stored');
   assert.match(adm('adminSetupCompanyDone', { projectId: p, companyId: 'other' }).message, /already has a ProEase\+ company/i);
-  assert.match(tokenFor(p, 'company.create').message, /already has a ProEase\+ company/i);
+  assert.match(tokenFor(p, 'labs:company').message, /already has a ProEase\+ company/i);
+  // From now on the company ID rides in the token, and templates switch from the project code to the company.
+  const c = verify(tokenFor(p, 'labs:templates').token, SECRET); assert.strictEqual(c.companyId, 'cmp_9f3A'); assert.ok(!('labsProjectCode' in c));
+});
+t('company: a repeat answer (200, created false) links the same company and says so in the timeline', () => {
+  assert.ok(tokenFor(P2.Project_ID, 'labs:company').ok);
+  const r = adm('adminSetupCompanyDone', { projectId: P2.Project_ID, companyId: 'cmp_existing', created: false }); assert.ok(r.ok, JSON.stringify(r));
+  assert.match(JSON.parse(projectRow(P2.Project_ID).Setup_Timeline_JSON).pop().what, /already had this company/i);
+  assert.strictEqual(projectRow(P2.Project_ID).ProEasePlus_Company_ID, 'cmp_existing');
 });
 
 /* ================= stages ================= */
@@ -271,16 +303,21 @@ t('update: duration recalculates the target date; a manual target wins; the addr
   assert.match(adm('adminSetupUpdate', { projectId: p, targetDate: 'tomorrow-ish' }).message, /not valid/);
   assert.match(adm('adminSetupUpdate', { projectId: p, months: 99 }).message, /between/);
   assert.ok(adm('adminSetupUpdate', { projectId: p, baseUrl: 'https://own.example.com/' }).ok); assert.strictEqual(projectRow(p).ProEasePlus_URL, 'https://own.example.com');
-  assert.strictEqual(tokenFor(p, 'templates.read').baseUrl, 'https://own.example.com');
-  assert.ok(adm('adminSetupUpdate', { projectId: p, baseUrl: '' }).ok); assert.strictEqual(tokenFor(p, 'templates.read').baseUrl, 'https://proease-plus.example.com');
+  assert.strictEqual(tokenFor(p, 'labs:templates').baseUrl, 'https://own.example.com');
+  assert.ok(adm('adminSetupUpdate', { projectId: p, baseUrl: '' }).ok); assert.strictEqual(tokenFor(p, 'labs:templates').baseUrl, 'https://proease-plus.example.com');
 });
 
 /* ================= master files checklist and imports ================= */
 const file = (tpl, extra) => adm('adminSetupFile', Object.assign({ projectId: P1.Project_ID, template: tpl }, extra || {}));
-const rec = (tpl, kind, counts, extra) => adm('adminSetupRecord', Object.assign({ projectId: P1.Project_ID, template: tpl, kind, counts }, extra || {}));
 const rowOfTpl = k => JSON.parse(projectRow(P1.Project_ID).Setup_Checklist_JSON).find(f => f.key === k);
+let pvn = 0;
+const fileOf = (template, add, overwrite, errors, warnings) => ({ template, name: template, add, overwrite, errors, warnings });
+/** Records a preview the way the console does: counts only. */
+const prev = (files, extra) => { const id = 'prev_' + (++pvn) + '_abcdefgh'; const ok = files.every(f => !f.errors); const r = adm('adminSetupRecord', Object.assign({ projectId: P1.Project_ID, kind: 'preview', previewId: id, files, canApply: ok && files.some(f => f.add + f.overwrite > 0), fileErrors: 0, unreadable: 0 }, extra || {})); r.id = id; return r; };
+const applyTok = (id, x) => tokenFor(P1.Project_ID, 'labs:import:apply', Object.assign({ previewId: id }, x || {}));
+const recApply = (id, outcome, results, extra) => adm('adminSetupRecord', Object.assign({ projectId: P1.Project_ID, kind: 'apply', previewId: id, outcome, results }, extra || {}));
 t('checklist: statuses Not sent, Sent, Received set by hand with dates; Previewed/Imported cannot be set by hand', () => {
-  assert.strictEqual(file('staff', { name: 'Staff list' }).checklist[0].status, 'Not sent');
+  assert.strictEqual(file('staff', { name: 'Staff records' }).checklist[0].status, 'Not sent');
   assert.strictEqual(file('staff', { status: 'Sent' }).checklist[0].sentAt, today);
   assert.strictEqual(file('staff', { status: 'Received', note: 'Emailed by owner' }).checklist[0].receivedAt, today);
   assert.strictEqual(rowOfTpl('staff').note, 'Emailed by owner');
@@ -289,53 +326,67 @@ t('checklist: statuses Not sent, Sent, Received set by hand with dates; Previewe
   assert.match(file('staff', { status: 'Gone' }).message, /unknown status/i);
   assert.match(file('../../etc/passwd').message, /not valid/i); assert.match(file('').message, /not valid/i);
   assert.strictEqual(file('staff', { note: 'x'.repeat(500) }).checklist[0].note.length, 200);
+  assert.ok(file('leaveBalances').ok, 'template ids such as leaveBalances are valid keys');
 });
-t('apply is refused with no preview, with errors, with unconfirmed warnings, with unconfirmed overwrite, or with an old preview', () => {
-  const p = P1.Project_ID, apply = (x) => tokenFor(p, 'import.apply', Object.assign({ template: 'staff' }, x || {}));
-  assert.match(apply().message, /preview this file first|run a preview/i);
-  rec('staff', 'preview', { add: 5, overwrite: 0, errors: 2, warnings: 0 }); assert.match(apply({ confirmWarnings: true, confirmOverwrite: true }).message, /has errors/i);
-  rec('staff', 'preview', { add: 5, overwrite: 0, errors: 0, warnings: 3 }); assert.match(apply().message, /warnings/i); assert.ok(apply({ confirmWarnings: true }).ok);
-  rec('staff', 'preview', { add: 5, overwrite: 2, errors: 0, warnings: 0 }); assert.match(apply().message, /overwrites 2/i); assert.match(apply({ confirmWarnings: true }).message, /overwrite/i); assert.ok(apply({ confirmOverwrite: true }).ok);
-  rec('staff', 'preview', { add: 5, overwrite: 2, errors: 0, warnings: 1 }); assert.match(apply({ confirmWarnings: true }).message, /overwrite/i);
-  assert.ok(apply({ confirmWarnings: true, confirmOverwrite: 'yes' }).ok === false, 'only a real true counts as a confirmation');
-  rec('staff', 'preview', { add: 5, overwrite: 0, errors: 0, warnings: 0 }); const ok = apply(); assert.ok(ok.ok, JSON.stringify(ok));
-  const c = verify(ok.token, SECRET, 'import.apply'); assert.strictEqual(c.template, 'staff'); assert.strictEqual(c.company, 'cmp_9f3A');
-  assert.match(tokenFor(p, 'import.apply', { template: 'other-file' }).message, /preview this file first|run a preview/i, 'a preview of one file does not unlock another');
-  assert.match(tokenFor(p, 'import.apply').message, /not valid/i);
-  const old = Date.now() + 61 * 60 * 1000, realNow = Date.now; Date.now = () => old;
-  try { assert.match(apply().message, /older than an hour|more than an hour/i); } finally { Date.now = realNow; }
+t('apply is refused with no preview, a different preview, errors, unconfirmed warnings or overwrite, no rows, or an old preview', () => {
+  assert.match(applyTok('prev_none_abcdefgh').message, /preview the files first/i);
+  let r = prev([fileOf('staff', 5, 0, 2, 0)]); assert.ok(r.ok, JSON.stringify(r)); assert.match(applyTok(r.id, { confirmWarnings: true, confirmOverwrite: true }).message, /has errors/i);
+  r = prev([fileOf('staff', 5, 0, 0, 3)]); assert.match(applyTok(r.id).message, /warnings/i); assert.ok(applyTok(r.id, { confirmWarnings: true }).ok);
+  r = prev([fileOf('staff', 5, 2, 0, 0)]); assert.match(applyTok(r.id).message, /overwrites 2/i); assert.match(applyTok(r.id, { confirmWarnings: true }).message, /overwrite/i); assert.ok(applyTok(r.id, { confirmOverwrite: true }).ok);
+  assert.ok(applyTok(r.id, { confirmOverwrite: 'yes' }).ok === false, 'only a real true counts as a confirmation');
+  r = prev([fileOf('staff', 5, 2, 0, 1), fileOf('products', 1, 0, 0, 0)]); assert.match(applyTok(r.id, { confirmWarnings: true }).message, /overwrite/i, 'counts add up across every file in the preview');
+  const old = r.id; r = prev([fileOf('staff', 5, 0, 0, 0), fileOf('products', 3, 0, 0, 0)]);
+  assert.match(applyTok(old, { confirmOverwrite: true, confirmWarnings: true }).message, /not the latest/i, 'an older preview cannot be applied');
+  const ok = applyTok(r.id); assert.ok(ok.ok, JSON.stringify(ok));
+  const c = verify(ok.token, SECRET, 'labs:import:apply'); assert.strictEqual(c.companyId, 'cmp_9f3A'); assert.ok(!('labsProjectCode' in c));
+  r = prev([fileOf('staff', 0, 0, 0, 0)], { canApply: true }); assert.match(applyTok(r.id).message, /nothing to save/i);
+  r = prev([fileOf('staff', 4, 0, 0, 0)], { canApply: false }); assert.match(applyTok(r.id).message, /has errors/i, 'the server said it cannot be applied');
+  r = prev([fileOf('staff', 4, 0, 0, 0)], { unreadable: 1 }); assert.match(applyTok(r.id).message, /has errors/i, 'an unreadable file blocks Apply');
+  r = prev([fileOf('staff', 4, 0, 0, 0)], { fileErrors: 1 }); assert.match(applyTok(r.id).message, /has errors/i);
+  assert.match(tokenFor(P1.Project_ID, 'labs:import:apply').message, /preview the files first|not the latest/i);
+  r = prev([fileOf('staff', 4, 0, 0, 0)]);
+  const later = Date.now() + 31 * 60 * 1000, realNow = Date.now; Date.now = () => later;
+  try { assert.match(applyTok(r.id).message, /more than 30 minutes old/i); } finally { Date.now = realNow; }
+  assert.ok(applyTok(r.id).ok);
 });
-t('a preview records counts and sets Previewed', () => {
-  rec('staff', 'preview', { add: 12, overwrite: 3, errors: 0, warnings: 2 });
-  const row = rowOfTpl('staff');
-  assert.strictEqual(row.status, 'Previewed'); assert.strictEqual(row.previewedAt, today);
+t('a preview records counts per template and sets Previewed on each; the preview ID stays out of the sheet', () => {
+  const r = prev([fileOf('staff', 12, 3, 0, 2), fileOf('products', 40, 0, 0, 0)]); assert.ok(r.ok, JSON.stringify(r)); assert.strictEqual(r.entries.length, 2);
+  const row = rowOfTpl('staff'), prod = rowOfTpl('products');
+  assert.strictEqual(row.status, 'Previewed'); assert.strictEqual(row.previewedAt, today); assert.strictEqual(prod.status, 'Previewed');
   assert.deepStrictEqual([row.preview.add, row.preview.overwrite, row.preview.errors, row.preview.warnings], [12, 3, 0, 2]); assert.ok(Date.parse(row.preview.at));
-  assert.match(rec('staff', 'apply', {}, { outcome: 'applied' }).ok ? 'applied' : 'x', /applied/, 'an apply right after a preview is recorded (the gate is the token)');
-  assert.strictEqual(rec('staff', 'apply', {}, { outcome: 'applied' }).ok, false, 'the first apply consumed the preview');
+  assert.ok(!sheetText().includes(r.id), 'the preview ID is kept in the cache only');
+  assert.match(adm('adminSetupRecord', { projectId: P1.Project_ID, kind: 'preview', previewId: 'x', files: [fileOf('staff', 1, 0, 0, 0)] }).message, /unexpected format/i);
+  assert.match(adm('adminSetupRecord', { projectId: P1.Project_ID, kind: 'preview', previewId: 'prev_ok_12345678', files: [] }).message, /no preview result/i);
+  assert.match(adm('adminSetupRecord', { projectId: P1.Project_ID, kind: 'preview', previewId: 'prev_ok_12345678', files: [fileOf('staff', 1, 0, 0, 0), fileOf('staff', 1, 0, 0, 0)] }).message, /twice/i);
+  assert.match(recApply('prev_nope_12345678', 'applied', []).message, /no recorded preview/i);
 });
-t('apply outcome: Imported on success, preview consumed, import log row with counts/who/when', () => {
-  rec('staff', 'preview', { add: 12, overwrite: 3, errors: 0, warnings: 2 });
-  const r = rec('staff', 'apply', { add: 999, overwrite: 999, errors: 0, warnings: 0 }, { outcome: 'applied', confirmWarnings: true, confirmOverwrite: true }); assert.ok(r.ok, JSON.stringify(r));
+t('apply outcome: only templates ProEase+ wrote become Imported; the log has one row per file; the preview is consumed', () => {
+  const r = prev([fileOf('staff', 12, 3, 0, 2), fileOf('products', 40, 0, 0, 0)]);
+  const res = recApply(r.id, 'applied', [{ template: 'staff', written: 15 }, { template: 'products', written: 0 }], { confirmWarnings: true, confirmOverwrite: true }); assert.ok(res.ok, JSON.stringify(res));
   assert.strictEqual(rowOfTpl('staff').status, 'Imported'); assert.strictEqual(rowOfTpl('staff').importedAt, today); assert.ok(!rowOfTpl('staff').preview);
-  assert.strictEqual(rowOfTpl('staff').lastImport.add, 12, 'counts come from the approved preview, not the request');
-  const log = sheets['Setup_Imports']; const h = log.rows[0], last = Object.fromEntries(h.map((k, i) => [k, display(log.rows[log.rows.length - 1][i])]));
-  assert.deepStrictEqual([last.Project_Code, last.Template, last.Action, last.Rows_Add, last.Rows_Overwrite, last.Errors, last.Warnings, last.Outcome, last.Confirmed, last.By], [P1.Project_Code, 'staff', 'Apply', '12', '3', '0', '2', 'Applied', 'warnings + overwrite', 'Owner']);
-  assert.ok(Date.parse(last.At)); assert.match(last.Import_ID, /^IMP-\d{5}$/);
-  assert.match(tokenFor(P1.Project_ID, 'import.apply', { template: 'staff', confirmWarnings: true, confirmOverwrite: true }).message, /preview this file first|run a preview/i);
+  assert.strictEqual(rowOfTpl('staff').lastImport.add, 12, 'counts come from the approved preview'); assert.strictEqual(rowOfTpl('staff').lastImport.written, 15);
+  assert.strictEqual(rowOfTpl('products').status, 'Previewed', 'nothing was written for products, so it is not Imported');
+  const log = sheets['Setup_Imports'], h = log.rows[0], get = i => Object.fromEntries(h.map((k, j) => [k, display(log.rows[i][j])]));
+  const a = get(log.rows.length - 2), b = get(log.rows.length - 1);
+  assert.deepStrictEqual([a.Project_Code, a.Template, a.Action, a.Rows_Add, a.Rows_Overwrite, a.Errors, a.Warnings, a.Outcome, a.Confirmed, a.By], [P1.Project_Code, 'staff', 'Apply', '12', '3', '0', '2', 'Applied', 'warnings + overwrite', 'Owner']);
+  assert.strictEqual(b.Template, 'products'); assert.strictEqual(b.Outcome, 'Nothing saved'); assert.ok(Date.parse(a.At)); assert.match(a.Import_ID, /^IMP-\d{5}$/);
+  assert.match(applyTok(r.id, { confirmWarnings: true, confirmOverwrite: true }).message, /preview the files first/i, 'a used preview needs a new preview');
   assert.strictEqual(file('staff', { status: 'Checked' }).checklist.find(f => f.key === 'staff').status, 'Checked');
 });
-t('a failed apply is logged as failed, leaves the status alone and still needs a new preview', () => {
-  rec('customers', 'preview', { add: 4, overwrite: 0, errors: 0, warnings: 0 });
-  const r = rec('customers', 'apply', {}, { outcome: 'failed' }); assert.ok(r.ok);
-  assert.strictEqual(rowOfTpl('customers').status, 'Previewed'); assert.ok(!rowOfTpl('customers').preview);
+t('a failed apply is logged as failed, leaves the status alone, and the preview needs repeating; an unknown result keeps it', () => {
+  let r = prev([fileOf('locations', 4, 0, 0, 0)]);
+  assert.ok(recApply(r.id, 'failed', []).ok);
+  assert.strictEqual(rowOfTpl('locations').status, 'Previewed'); assert.ok(!rowOfTpl('locations').preview);
   const log = sheets['Setup_Imports']; assert.strictEqual(display(log.rows[log.rows.length - 1][log.rows[0].indexOf('Outcome')]), 'Apply failed');
-  assert.match(rec('customers', 'apply', {}, { outcome: 'applied' }).message, /no recorded preview/i);
-  assert.match(rec('customers', 'zap', {}).message, /unknown import step/i);
+  assert.match(recApply(r.id, 'applied', [{ template: 'locations', written: 4 }]).message, /no recorded preview/i);
+  r = prev([fileOf('departments', 4, 0, 0, 0)]); assert.ok(recApply(r.id, 'unknown', []).ok);
+  assert.strictEqual(display(log.rows[log.rows.length - 1][log.rows[0].indexOf('Outcome')]), 'Apply result unknown'); assert.ok(applyTok(r.id).ok, 'after an unknown result the same preview can be looked at again');
+  assert.match(adm('adminSetupRecord', { projectId: P1.Project_ID, kind: 'zap' }).message, /unknown import step/i);
 });
 t('preview outcomes read clean / warnings / errors; counts are clamped to whole non-negative numbers', () => {
-  const out = (c) => { rec('items', 'preview', c); const l = sheets['Setup_Imports']; return display(l.rows[l.rows.length - 1][l.rows[0].indexOf('Outcome')]); };
-  assert.strictEqual(out({ add: 1, overwrite: 0, errors: 0, warnings: 0 }), 'Preview clean'); assert.strictEqual(out({ errors: 0, warnings: 1 }), 'Preview with warnings'); assert.strictEqual(out({ errors: 2, warnings: 1 }), 'Preview with errors');
-  rec('items', 'preview', { add: -5, overwrite: 'abc', errors: 1.9, warnings: null }); const pv = rowOfTpl('items').preview;
+  const out = (c) => { prev([Object.assign(fileOf('contacts', 0, 0, 0, 0), c)]); const l = sheets['Setup_Imports']; return display(l.rows[l.rows.length - 1][l.rows[0].indexOf('Outcome')]); };
+  assert.strictEqual(out({ add: 1 }), 'Preview clean'); assert.strictEqual(out({ warnings: 1 }), 'Preview with warnings'); assert.strictEqual(out({ errors: 2, warnings: 1 }), 'Preview with errors');
+  prev([{ template: 'contacts', add: -5, overwrite: 'abc', errors: 1.9, warnings: null }]); const pv = rowOfTpl('contacts').preview;
   assert.deepStrictEqual([pv.add, pv.overwrite, pv.errors, pv.warnings], [0, 0, 1, 0]);
 });
 t('the checklist is capped and holds only the documented fields', () => {
@@ -346,28 +397,32 @@ t('the checklist is capped and holds only the documented fields', () => {
 });
 
 /* ================= no file content or personal data in the sheet ================= */
-t('file contents, row data, file names and personal data sent along with a record are never written anywhere', () => {
+t('file contents, row data, file names, messages and personal data sent along with a record are never written anywhere', () => {
   const before = sheetText();
-  rec('staff', 'preview', { add: 2, overwrite: 0, errors: 1, warnings: 0 }, {
-    rows: [{ name: SENTINELS[1], nric: SENTINELS[0], phone: SENTINELS[2] }], content: SENTINELS[3], base64: Buffer.from(SENTINELS[3]).toString('base64'), fileName: SENTINELS[4],
-    errorReport: [{ row: 3, message: SENTINELS[1] }], errors_detail: [SENTINELS[0]], previewResult: { rows: [SENTINELS[3]] }, note: undefined
-  });
-  rec('staff', 'apply', {}, { outcome: 'applied', rows: SENTINELS, content: SENTINELS[3], fileName: SENTINELS[4], companyName: SENTINELS[1] });
+  adm('adminSetupFile', { projectId: P1.Project_ID, template: 'staff', status: 'Sent' });
+  const leaky = Object.assign(fileOf('staff', 2, 0, 1, 0), { rows: [{ name: SENTINELS[1], nric: SENTINELS[0], phone: SENTINELS[2] }], fileName: SENTINELS[4], content: SENTINELS[3], messages: [SENTINELS[1]], warningsList: [SENTINELS[0]] });
+  const r = prev([leaky], { rows: SENTINELS, content: SENTINELS[3], base64: Buffer.from(SENTINELS[3]).toString('base64'), fileName: SENTINELS[4], errorReport: [{ row: 3, message: SENTINELS[1] }], files2: [SENTINELS[3]], unreadableFiles: [{ fileName: SENTINELS[4], error: SENTINELS[0] }] });
+  assert.ok(r.ok, JSON.stringify(r));
+  const r2 = prev([fileOf('staff', 2, 0, 0, 0)]); recApply(r2.id, 'applied', [{ template: 'staff', written: 2, message: SENTINELS[1], rows: SENTINELS }], { rows: SENTINELS, content: SENTINELS[3], fileName: SENTINELS[4], companyName: SENTINELS[1] });
   file('staff', { rows: SENTINELS, content: SENTINELS[3], fileName: SENTINELS[4], email: SENTINELS[2] });
-  adm('adminSetupUpdate', { projectId: P1.Project_ID, months: 5, rows: SENTINELS });
+  adm('adminSetupUpdate', { projectId: P1.Project_ID, months: 5, rows: SENTINELS, contactLine: 'Questions? Call the office' });
   adm('adminSetupStage', { projectId: P1.Project_ID, stage: 'Testing with client', note: undefined, rows: SENTINELS });
-  tokenFor(P1.Project_ID, 'import.preview', { template: 'staff', rows: SENTINELS, content: SENTINELS[3] });
+  tokenFor(P1.Project_ID, 'labs:import:preview', { rows: SENTINELS, content: SENTINELS[3] });
   const after = sheetText();
   for (const s of SENTINELS) { assert.ok(!after.includes(s), 'leaked: ' + s); assert.ok(!logs.join('\n').includes(s), 'logged: ' + s); }
   for (const s of SENTINELS) assert.ok(!before.includes(s));
   assert.strictEqual(fetches.length, 0, 'Labs must never call ProEase+ itself');
 });
 t('every response, log line and sheet cell is free of the signing secret and of minted tokens', () => {
-  const r = tokenFor(P1.Project_ID, 'import.preview', { template: 'staff' }); assert.ok(r.ok);
+  const r = tokenFor(P1.Project_ID, 'labs:import:preview'); assert.ok(r.ok);
   assert.ok(!sheetText().includes(r.token) && !sheetText().includes(SECRET) && !logs.join('\n').includes(r.token) && !logs.join('\n').includes(SECRET));
+  assert.ok(!sheetText().includes(r.token.split('.')[0]) && !sheetText().includes(r.token.split('.')[1]));
   const data = adm('adminData'); assert.ok(!JSON.stringify(data).includes(SECRET) && !JSON.stringify(data).includes(r.token));
   assert.ok(data.ok && data.setupImports.length > 0 && data.setupStages.length === 7 && data.setupFileStatuses.length === 6);
   assert.deepStrictEqual(data.setupStages, ['Approved', 'Kickoff', 'Configuring', 'Data import', 'Testing with client', 'Go-live', 'Handover']);
+});
+t('report and summary tokens need the company and carry its ID', () => {
+  for (const s of ['labs:import:report', 'labs:summary']) { const c = verify(tokenFor(P1.Project_ID, s).token, SECRET, s); assert.strictEqual(c.companyId, 'cmp_9f3A'); }
 });
 t('Setup_Imports has only the documented columns (counts, dates, outcome, who)', () => {
   assert.deepStrictEqual(sheets['Setup_Imports'].rows[0], ['Import_ID', 'Project_Code', 'Template', 'Action', 'Rows_Add', 'Rows_Overwrite', 'Errors', 'Warnings', 'Outcome', 'Confirmed', 'By', 'At']);
@@ -390,19 +445,19 @@ t('readiness problems list every missing step; the server checks the facts it ho
 const allTicked = { paymentConfirmed: true, filesImported: true, ownerInvited: true };
 t('no ready token without the full checklist; the paid state is checked against the quotation, not the tick box', () => {
   const p = P1.Project_ID;
-  assert.match(tokenFor(p, 'company.status', { status: 'ready' }).message, /not ready yet/i);
-  assert.match(tokenFor(p, 'company.status', { status: 'ready', checklist: { paymentConfirmed: true, filesImported: true } }).message, /owner has been invited/i);
-  assert.match(tokenFor(p, 'company.status', { status: 'bogus', checklist: allTicked }).message, /ready or setup/i);
-  assert.match(tokenFor(p, 'company.status', { status: 'setup' }).message, /not marked ready/i);
+  assert.match(tokenFor(p, 'labs:status', { status: 'ready' }).message, /not ready yet/i);
+  assert.match(tokenFor(p, 'labs:status', { status: 'ready', checklist: { paymentConfirmed: true, filesImported: true } }).message, /owner has been invited/i);
+  assert.match(tokenFor(p, 'labs:status', { status: 'bogus', checklist: allTicked }).message, /ready or setup/i);
+  assert.match(tokenFor(p, 'labs:status', { status: 'setup' }).message, /not marked ready/i);
   const q = sheets['Quotations'].rows[1], pi = quoteHeaders.indexOf('Payment_Status'); q[pi] = '';
-  assert.match(tokenFor(p, 'company.status', { status: 'ready', checklist: allTicked }).message, /not marked Paid/); q[pi] = 'Paid';
+  assert.match(tokenFor(p, 'labs:status', { status: 'ready', checklist: allTicked }).message, /not marked Paid/); q[pi] = 'Paid';
 });
 t('marking ready needs the marker from a ready token; it moves to Go-live and is recorded in the timeline', () => {
   const p = P1.Project_ID;
   assert.match(adm('adminSetupStatusDone', { projectId: p, status: 'ready' }).message, /no ready change was started/i);
   assert.match(adm('adminSetupStage', { projectId: p, stage: 'Go-live' }).message, /ready for customer/i);
-  const tok = tokenFor(p, 'company.status', { status: 'ready', checklist: allTicked }); assert.ok(tok.ok, JSON.stringify(tok));
-  const c = verify(tok.token, SECRET, 'company.status'); assert.strictEqual(c.company, 'cmp_9f3A');
+  const tok = tokenFor(p, 'labs:status', { status: 'ready', checklist: allTicked }); assert.ok(tok.ok, JSON.stringify(tok));
+  const c = verify(tok.token, SECRET, 'labs:status'); assert.strictEqual(c.companyId, 'cmp_9f3A');
   assert.strictEqual(projectRow(p).Setup_Status, 'Setup', 'a token alone changes nothing');
   assert.match(adm('adminSetupStatusDone', { projectId: p, status: 'bogus' }).message, /ready or setup/i);
   const r = adm('adminSetupStatusDone', { projectId: p, status: 'ready' }); assert.ok(r.ok, JSON.stringify(r));
@@ -410,28 +465,44 @@ t('marking ready needs the marker from a ready token; it moves to Go-live and is
   const last = JSON.parse(row.Setup_Timeline_JSON).pop(); assert.match(last.what, /ready for customer/i); assert.match(last.what, /Go-live/);
   assert.match(adm('adminSetupStatusDone', { projectId: p, status: 'ready' }).message, /no ready change was started/i, 'the marker is single-use');
 });
+t('the status call body is built here: status, stage text, target date and contact line', () => {
+  const p = P1.Project_ID; assert.strictEqual(projectRow(p).Setup_Status, 'Ready');
+  assert.ok(adm('adminSetupUpdate', { projectId: p, contactLine: 'Questions? WhatsApp +60 12-345 6789' }).ok);
+  const refresh = tokenFor(p, 'labs:status'); assert.ok(refresh.ok, 'a stage refresh needs no status');
+  const row = projectRow(p);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(refresh.statusBody)), { stage: 'Go-live', expectedDate: row.Target_Date, contactLine: 'Questions? WhatsApp +60 12-345 6789' });
+  assert.match(refresh.statusBody.expectedDate, /^\d{4}-\d{2}-\d{2}$/);
+  const back = tokenFor(p, 'labs:status', { status: 'setup' }); assert.strictEqual(back.statusBody.status, 'setup'); assert.strictEqual(back.statusBody.stage, 'Testing with client');
+  assert.ok(adm('adminSetupStatusDone', { projectId: p, status: 'setup' }).ok);
+  const ready = tokenFor(p, 'labs:status', { status: 'ready', checklist: allTicked }); assert.ok(ready.ok);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ready.statusBody)), { stage: 'Go-live', status: 'ready', expectedDate: projectRow(p).Target_Date, contactLine: 'Questions? WhatsApp +60 12-345 6789' });
+  assert.ok(adm('adminSetupStatusDone', { projectId: p, status: 'ready' }).ok);
+  assert.ok(adm('adminSetupUpdate', { projectId: p, contactLine: 'x'.repeat(500) }).ok); assert.strictEqual(projectRow(p).Setup_Contact_Line.length, 300);
+  assert.ok(adm('adminSetupUpdate', { projectId: p, contactLine: '' }).ok); assert.strictEqual(projectRow(p).Setup_Contact_Line, '');
+  assert.strictEqual(tokenFor(p, 'labs:status').statusBody.contactLine, '');
+});
 t('once ready: Handover is fine, going back is blocked, a second ready is refused', () => {
   const p = P1.Project_ID;
   assert.ok(adm('adminSetupStage', { projectId: p, stage: 'Handover' }).ok);
   assert.match(adm('adminSetupStage', { projectId: p, stage: 'Configuring' }).message, /set it back to setup/i);
-  assert.match(tokenFor(p, 'company.status', { status: 'ready', checklist: allTicked }).message, /already marked ready/i);
+  assert.match(tokenFor(p, 'labs:status', { status: 'ready', checklist: allTicked }).message, /already marked ready/i);
 });
 t('set back to Setup: needs its own token, clears Ready, returns to Testing with client, records it', () => {
   const p = P1.Project_ID;
   assert.match(adm('adminSetupStatusDone', { projectId: p, status: 'setup' }).message, /no setup change was started/i);
-  const tok = tokenFor(p, 'company.status', { status: 'setup' }); assert.ok(tok.ok);
+  const tok = tokenFor(p, 'labs:status', { status: 'setup' }); assert.ok(tok.ok);
   const r = adm('adminSetupStatusDone', { projectId: p, status: 'setup' }); assert.ok(r.ok, JSON.stringify(r));
   const row = projectRow(p); assert.strictEqual(row.Setup_Status, 'Setup'); assert.strictEqual(row.Setup_Stage, 'Testing with client'); assert.strictEqual(row.Ready_At, ''); assert.strictEqual(row.Ready_By, '');
   assert.match(JSON.parse(row.Setup_Timeline_JSON).pop().what, /set back to setup/i);
   assert.ok(adm('adminSetupStage', { projectId: p, stage: 'Configuring' }).ok);
-  assert.match(tokenFor(p, 'company.status', { status: 'setup' }).message, /not marked ready/i);
+  assert.match(tokenFor(p, 'labs:status', { status: 'setup' }).message, /not marked ready/i);
 });
 t('the ready tokens are not interchangeable: a marker for ready cannot confirm setup', () => {
   const p = P1.Project_ID; cacheStore.forEach((v, k) => { if (k.indexOf('setup_pending_') === 0) cacheStore.delete(k); });
-  assert.ok(tokenFor(p, 'company.status', { status: 'ready', checklist: allTicked }).ok);
+  assert.ok(tokenFor(p, 'labs:status', { status: 'ready', checklist: allTicked }).ok);
   assert.match(adm('adminSetupStatusDone', { projectId: p, status: 'setup' }).message, /no setup change/i);
   assert.ok(adm('adminSetupStatusDone', { projectId: p, status: 'ready' }).ok);
-  assert.ok(tokenFor(p, 'company.status', { status: 'setup' }).ok); assert.ok(adm('adminSetupStatusDone', { projectId: p, status: 'setup' }).ok);
+  assert.ok(tokenFor(p, 'labs:status', { status: 'setup' }).ok); assert.ok(adm('adminSetupStatusDone', { projectId: p, status: 'setup' }).ok);
 });
 
 /* ================= worker view ================= */
