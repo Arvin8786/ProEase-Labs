@@ -56,6 +56,21 @@ On the ProEase+ server set `LABS_SIGNING_SECRET` (32+ characters, otherwise it a
 
 **The Render server sleeps.** On Render's free plan the ProEase+ server stops after about 15 minutes without traffic. The first call can take about a minute. The console wakes it first ("Waking the ProEase+ server, this can take about a minute"), gives up after about 100 seconds and offers **Retry** (a fresh token each time). Create, apply and status calls are never repeated automatically.
 
+## Products, connectors and the overview (Phase B0)
+
+Labs is the business controller for every ProEase project. A product is **configuration in the sheet**, not code:
+
+- `Product_Registry` (admin-only) lists each product: type (`software_product`, `custom_build`, `service`), status, links, owner notes, connector (`none`, `proease-plus`, `bijaklearn`, `generic-signed`), connector address (https) and capabilities.
+- `Stage_Templates` holds the stage list per type or per product, `Plans` the plans (prices blank until you decide), `Message_Templates` the reminder wording.
+- Quotations get `Project_ID` and `Product_Slug`; *Customer setup* has a Product field; the Overview has a **Products at a glance** table (open requests, quotes out, accepted, invoiced, paid, active customers, setup in progress, overdue) with a product filter.
+- Panels and buttons a product's connector does not support are hidden. A product with connector `none` still works for quoting, invoicing and tracking.
+- One signing secret per product: menu *Product connector: set signing secret* (Script Property `LABS_SIGNING_SECRET__<SLUG>`). ProEase+ keeps working with the original `LABS_SIGNING_SECRET`.
+- All sheet access sits in `apps-script/Data.gs` (a `DB` facade); new modules use only that.
+
+**After updating the script:** paste the new `.gs` files (`Data.gs`, `Registry.gs` are new; `Code.gs`, `Setup.gs`, `Intake.gs`, `Payments.gs` changed), run *1. Set up / repair tabs* once, redeploy. Existing rows are untouched; new tabs and the two new Quotations columns are added. Docs: [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md), [`docs/ADD_A_PRODUCT.md`](docs/ADD_A_PRODUCT.md), [`docs/AUDIT_PRODUCT_COUPLING.md`](docs/AUDIT_PRODUCT_COUPLING.md), [`docs/PROEASE_PLUS_CONTRACT.md`](docs/PROEASE_PLUS_CONTRACT.md).
+
+Tests: `for f in tools/test_*.js; do node $f; done` (the registry proof is `tools/test_registry.js`, the browser side `tools/test_connectors.js`).
+
 ## Hosting
 The project is a static site with the repository root as its publish directory and no build command. Set the Apps Script URL in `assets/js/config.js` before publishing.
 

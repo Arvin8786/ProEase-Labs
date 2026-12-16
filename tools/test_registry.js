@@ -245,7 +245,8 @@ t('ProEase+ signing: the original single secret still works, tokens keep their f
   assert.strictEqual(c.scope, 'labs:templates'); assert.strictEqual(c.labsProjectCode, PLUS.Project_Code); assert.strictEqual(r.baseUrl, 'https://proease-plus.example.com');
   assert.strictEqual(sig, crypto.createHmac('sha256', SECRET_PLUS).update(pl).digest('base64url'));
   assert.strictEqual(admin('adminSetupToken', { projectId: PLUS.Project_ID, scope: 'labs:entitlements' }).ok, false, 'ProEase+ has no entitlements operation');
-  assert.deepStrictEqual(Array.from(run('SETUP_.SCOPES')), ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary']);
+  // The original seven are unchanged and in the same order (a later change may append, e.g. labs:restoreOwner); the generic-only scope is not among them.
+  const scopes = Array.from(run('SETUP_.SCOPES')); assert.deepStrictEqual(scopes.slice(0, 7), ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary']); assert.ok(!scopes.includes('labs:entitlements'));
 });
 t('a per-product secret property is used first; the original one is only a fall-back for the ProEase+ connector', () => {
   assert.strictEqual(run('regSecretProp_')('proease-plus'), 'LABS_SIGNING_SECRET__PROEASE_PLUS');
@@ -282,7 +283,7 @@ t('generic-signed: company, entitlements and status tokens verify against the pr
     assert.strictEqual(r.baseUrl, 'https://sample-saas.example.com');
     return mock.handle({ method, path, query: {}, headers: { Authorization: 'Bearer ' + r.token }, json });
   };
-  const created = await call('labs:company', 'POST', '/api/labs/company', { labsProjectCode: GEN.Project_Code, businessName: 'Gen Co', country: 'MY', registrationNumber: '202001012345', ownerEmail: 'o@gen.test', ownerName: 'Owner', industryPreset: 'cafe', sizeTier: 'small', plan: 'erp' });
+  const created = await call('labs:company', 'POST', '/api/labs/company', { labsProjectCode: GEN.Project_Code, businessName: 'Gen Co', country: 'MY', registrationNumber: '202001012345', ownerEmail: 'o@gen.test', ownerName: 'Owner', loginCode: 'GEN1', industryPreset: 'cafe', sizeTier: 'small', plan: 'erp' });
   assert.ok(created.status === 200 || created.status === 201, JSON.stringify(created.body));
   assert.ok(admin('adminSetupCompanyDone', { projectId: GEN.Project_ID, companyId: created.body.companyId, created: true }).ok);
   const ent = await call('labs:entitlements', 'POST', '/api/labs/entitlements', { plan: 'tier1', entitlements: ['pos', 'reports'] });

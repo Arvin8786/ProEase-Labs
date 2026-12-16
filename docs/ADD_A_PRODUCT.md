@@ -1,0 +1,84 @@
+# Add a new product in 10 minutes
+
+A product is rows in the sheet. No code, no deploy. The tests prove this with a made-up "Sample custom build" (`tools/test_registry.js`).
+
+**Before you start:** run *ProEase CMS → 1. Set up / repair tabs* once (it creates `Product_Registry`, `Stage_Templates`, `Plans`, `Message_Templates` and the two new Quotations columns). Then everything below is editing rows.
+
+## 1. Pick the type
+| Type | Use for | Stages (edit in `Stage_Templates`) |
+|---|---|---|
+| `software_product` | A product the customer signs in to | Approved, Kickoff, Configuring, Data import, Testing with client, Go-live, Handover |
+| `custom_build` | A project you build for one customer | Approved, Discovery, Design, Build, Testing, Delivery, Handover |
+| `service` | A job or engagement | Approved, Scheduled, In progress, Completed |
+
+## 2. Add the rows
+
+### A. Any product (2 minutes): `Product_Registry`
+| Slug | Product_Name | Type | Status | Public_Page | App_Link | Preview_Link | Owner_Notes | Connector | Connector_Base_URL | Capabilities |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `sample-custom-build` | Sample custom build | `custom_build` | `planned` | | | | anything private | `none` | | |
+
+(Or use the owner action `adminProductSave`; it checks https links, type, status, connector and capability names for you.)
+
+That alone gives you: the product in the Overview, in the *Approve for setup* list, in the intake product list, and a quotation can be tagged with it.
+
+### B. Customer questions (optional): `Intake_Questions`
+Add a row per question. `Applies_To` = the slug, so only forms for this product show it.
+
+| Section | Order | Question_ID | Label | Type | Options | Required | Applies_To | Visible |
+|---|---|---|---|---|---|---|---|---|
+| Sample custom build | 900 | `q_sample_goal` | What should the build achieve? | `textarea` | | FALSE | `sample-custom-build` | TRUE |
+
+### C. Own stages (optional): `Stage_Templates`
+Skip it to use the type's list. To change them for this product only, add rows with `Applies_To` = the slug (a product's own rows replace the type's list completely):
+
+| Applies_To | Order | Stage | Requires_Company | Ready_Gate |
+|---|---|---|---|---|
+| `sample-custom-build` | 1 | Approved | | |
+| `sample-custom-build` | 2 | Craft | | |
+| `sample-custom-build` | 3 | Ship | | |
+
+The first stage is where a new project starts; the last is "done" in the Overview.
+
+### D. Plans (optional): `Plans`
+`sample-custom-build`, `starter`, `Starter`, *(price blank until decided)*, `monthly`, seats, entitlement names separated by `|`, `TRUE`, `10`.
+
+### E. Reminder wording (optional): `Message_Templates`
+`sample-custom-build`, `reminder`, "Hi {first_name}, a friendly reminder that {invoice_no} ({total}) is due {due_date}. Pay here: {link}". A blank Product_Slug row is the default for every product.
+
+## 3. Use it
+1. *Quotations*: make the quote; the product comes from the request, or choose it when you approve.
+2. Customer accepts → invoice; you confirm payment → receipt. (Nothing here depends on a connector.)
+3. *Customer setup → Approve for setup*, choose **Product**. The project gets its code and the product's first stage; the quotation is linked by `Project_ID` and `Product_Slug`.
+4. Move stages. With connector `none` you only see Plan, Stage and Timeline.
+5. *Overview → Products at a glance* shows its counts.
+
+## 4. Connect it to the product's server (only when it has one)
+
+| Connector | When | What you add |
+|---|---|---|
+| `none` | Quote, invoice and track only | nothing |
+| `proease-plus` | ProEase+ (and ERP/HRM) | `Connector_Base_URL` = the server's https address; secret (below) |
+| `generic-signed` | Any product that follows the same signed-token routes | `Connector_Base_URL`; secret; optionally narrow `Capabilities` |
+| `bijaklearn` | BijakLearn | its own bridge secret (`LABS_BRIDGE_SECRET`); it keeps its own tab |
+
+**Secret, one per product.** *ProEase CMS → Product connector: set signing secret*, type the slug, paste (or leave blank to generate) a secret of 32+ characters. It is stored in the Script Property `LABS_SIGNING_SECRET__<SLUG>` (here `LABS_SIGNING_SECRET__SAMPLE_CUSTOM_BUILD`) and is never in the sheet, the repo or the browser. Put the same value in the product server's `LABS_SIGNING_SECRET`. *Check secrets* shows a fingerprint to compare. (ProEase+ still also works with the original single `LABS_SIGNING_SECRET`.)
+
+**Capabilities** a connector can offer: `create_account`, `import_data`, `set_entitlements`, `set_status`, `summary`. Blank = all it supports. A panel or button for a capability the product does not have is not shown.
+
+## 5. Checklist: building a connector for a new product server
+
+The server needs (generic-signed shape; ProEase+ is the reference):
+
+- [ ] A secret `LABS_SIGNING_SECRET` known only to its server and to Labs' Script Properties.
+- [ ] Token check: `Authorization: Bearer <payload>.<signature>`; payload = base64url JSON `{scope, companyId | labsProjectCode, issuedAt, expiresAt, nonce}` in epoch **milliseconds**; signature = base64url HMAC-SHA256 of the payload text, no padding. Reject: bad signature, expired (10-minute life), nonce used before, wrong scope, wrong company/project.
+- [ ] Routes, each requiring its scope, only for the operations you want to offer:
+  - `POST /api/labs/company` (`labs:company`) → create account; repeat create returns the same account, not a second one
+  - `GET /api/labs/templates` (`labs:templates`), `POST /api/labs/import/preview`, `POST /api/labs/import/apply`, `POST /api/labs/import/report` → import
+  - `POST /api/labs/entitlements` (`labs:entitlements`) body `{plan, seats?, entitlements[]}` → set plan
+  - `POST /api/labs/company/status` (`labs:status`) → ready / setup + stage text
+  - `GET /api/labs/company/summary` (`labs:summary`) → counts and status
+- [ ] CORS allows the Labs admin origin only. Never log tokens, secrets, file contents or one-time links.
+- [ ] Add the row in `Product_Registry` with `generic-signed`, the https address and (if it supports only some operations) the `Capabilities` list.
+- [ ] Set the secret from the menu; open *Customer setup* for a test project and check each card.
+- [ ] If the server has its own admin screen instead (like BijakLearn), build a server-side bridge in the style of `BijakLearn.gs` and add an entry to `REG_CONNECTOR_DEFS_` in `Registry.gs`: that is the one place code is needed, and only for a *new kind* of connector.
