@@ -20,7 +20,7 @@ var TOYYIB_SANDBOX_ = 'https://dev.toyyibpay.com';
 
 /* ---------------------------- public router ---------------------------- */
 
-var PAY_ACTIONS_ = ['payView', 'payAccept', 'payInvoice', 'payDuitnowClaim', 'payToyyibCreate', 'payRefresh', 'payReceipt'];
+var PAY_ACTIONS_ = ['payView', 'payAccept', 'payInvoice', 'payDuitnowClaim', 'payToyyibCreate', 'payRefresh', 'payReceipt', 'payRequestChanges'];
 
 function isPayAction_(action) { return PAY_ACTIONS_.indexOf(action) !== -1; }
 
@@ -29,6 +29,9 @@ function payAction_(body) {
     var quoteId = cleanText_(body.q, 60);
     var quote = authorisedQuote_(quoteId, body.t);
     if (!quote) return json_({ ok: false, error: 'INVALID_LINK' });
+    // An old revision's link always opens the latest revision (Revisions.gs).
+    var opened = quote.Quote_ID;
+    if (typeof revLatest_ === 'function') quote = revLatest_(quote);
     var out;
     switch (body.action) {
       case 'payView': out = payView_(quote); break;
@@ -38,7 +41,9 @@ function payAction_(body) {
       case 'payToyyibCreate': out = payToyyibCreate_(quote); break;
       case 'payRefresh': out = payRefresh_(quote); break;
       case 'payReceipt': out = payDocument_(quote, 'receipt'); break;
+      case 'payRequestChanges': out = revRequestChanges_(quote, body); break;
     }
+    if (out && out.ok && out.quote && opened !== quote.Quote_ID) out.openedEarlier = opened;
     return json_(out);
   } catch (err) {
     var code = err && err.payCode;
@@ -160,6 +165,7 @@ function loadQuote_(quoteId) {
   var q = {};
   headers.forEach(function (h, i) { if (h) q[h] = values[i]; });
   PAY_COLUMNS_.forEach(function (c) { if (q[c] === undefined) q[c] = ''; });
+  if (typeof BILL_ !== 'undefined') BILL_.QUOTE_COLUMNS.forEach(function (c) { if (q[c] === undefined) q[c] = ''; });
   return q;
 }
 
@@ -183,12 +189,16 @@ function quoteExpiry_(quote) {
 
 function quoteState_(quote) {
   if (String(quote.Payment_Status) === 'Paid') return 'paid';
+  if (quote.Superseded_By && !quote.Accepted_At) return 'superseded';
   if (String(quote.Payment_Status) === 'Pending Verification') return 'pending';
   if (quote.Accepted_At) return 'accepted';
   if (new Date().getTime() > quoteExpiry_(quote).getTime()) return 'expired';
   if (String(quote.Status) === 'Cancelled' || String(quote.Status) === 'Declined') return 'closed';
   return 'open';
 }
+
+/** True when this quotation is paid through a milestone schedule (Billing.gs). */
+function billScheduled_(quote) { return typeof billHasSchedule_ === 'function' && !!quote && quote.Doc_Kind !== 'Invoice' && billHasSchedule_(quote.Quote_ID); }
 
 function amountDue_(quote) { return cents_(amountNumber_(quote.Total)); }
 
@@ -222,6 +232,12 @@ function payView_(quote) {
       toyyibpay: { enabled: s.toyyibEnabled, sandbox: s.toyyibSandbox }
     }
   };
+  if (typeof billScheduleView_ === 'function') {
+    var sched = billScheduleView_(quote);
+    // A quotation with a payment schedule is paid through its milestone invoices, never as one amount.
+    if (sched.length) { view.schedule = sched; view.payable = false; }
+  }
+  if (typeof revView_ === 'function') view.revision = revView_(quote);
   return view;
 }
 
@@ -244,8 +260,8 @@ function payAccept_(quote, body) {
       updateQuoteFields_(quote.Quote_ID, {
         Accepted_At: new Date().toISOString(),
         Accepted_By: safeCell_(name),
-        Invoice_No: 'INV-' + quote.Quote_ID,
-        Due_Date: "'" + invoiceDueOnAccept_(),
+        Invoice_No: billScheduled_(quote) ? '' : 'INV-' + quote.Quote_ID,
+        Due_Date: billScheduled_(quote) ? '' : "'" + invoiceDueOnAccept_(),
         Status: 'Accepted'
       });
       fresh = true;
@@ -254,8 +270,8 @@ function payAccept_(quote, body) {
   quote = loadQuote_(quote.Quote_ID);
   if (fresh) {
     afterAccepted_(quote);
-    payNotifyOwner_('Quotation accepted: ' + quote.Quote_ID, name + ' accepted ' + quote.Quote_ID + ' (' + payMoney_(quote, amountDue_(quote)) + '). An invoice is now available on their payment page.');
-    payEmailCustomer_(quote, 'invoice');
+    payNotifyOwner_('Quotation accepted: ' + quote.Quote_ID, name + ' accepted ' + quote.Quote_ID + ' (' + payMoney_(quote, amountDue_(quote)) + '). ' + (billScheduled_(quote) ? 'Its payment schedule has started; milestone invoices are made as each one falls due.' : 'An invoice is now available on their payment page.'));
+    if (!billScheduled_(quote)) payEmailCustomer_(quote, 'invoice');
   }
   return payView_(quote);
 }
@@ -265,6 +281,7 @@ function payAccept_(quote, body) {
 function payDocument_(quote, type) {
   var state = quoteState_(quote);
   if (type === 'invoice' && ['accepted', 'pending', 'paid'].indexOf(state) === -1) throw payError_('NOT_ACCEPTED', 'Accept the quotation first to get your invoice.');
+  if (billScheduled_(quote)) throw payError_('SCHEDULED', 'This project is paid in milestones. Each milestone has its own invoice on your page.');
   if (type === 'receipt' && state !== 'paid') throw payError_('NOT_PAID', 'A receipt is available once payment has been verified.');
   var pdf = quotePdf_(quote, type, type === 'receipt' ? receiptInfoFor_(quote) : { payment: true });
   return { ok: true, filename: pdf.getName(), mimeType: 'application/pdf', base64: Utilities.base64Encode(pdf.getBytes()) };
@@ -318,6 +335,7 @@ function payDuitnowClaim_(quote, body) {
   var ref = cleanText_(body.reference, 80);
   var payer = cleanText_(body.payerName, 120);
   if (ref.length < 3) throw payError_('REF_REQUIRED', 'Enter the transaction reference from your banking app so we can find your payment.');
+  if (billScheduled_(quote)) throw payError_('SCHEDULED', 'Please pay the milestone invoices listed on this page.');
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
@@ -341,6 +359,7 @@ function payToyyibCreate_(quote) {
   var s = paySettings_();
   if (!s.toyyibEnabled) throw payError_('FPX_OFF', 'Online banking is not available right now. Please pay by DuitNow QR.');
   if (!s.pageUrl) throw payError_('FPX_OFF', 'Online banking is not configured yet.');
+  if (billScheduled_(quote)) throw payError_('SCHEDULED', 'Please pay the milestone invoices listed on this page.');
   var state = quoteState_(quote);
   if (state === 'paid') return payView_(quote);
   if (state !== 'accepted' && state !== 'pending') throw payError_('NOT_ACCEPTED', 'Accept the quotation first.');
@@ -460,6 +479,7 @@ function markPaid_(quoteId, info) {
     if (quote.Request_Reference) setRequestStatus_(quote.Request_Reference, 'Won');
     logPayment_(quote, 'Paid', { by: info.by || (/toyyib|fpx/i.test(String(quote.Payment_Method)) ? 'ToyyibPay' : 'Owner') });
     if (typeof syncCustomerForQuote_ === 'function') syncCustomerForQuote_(quoteId, 'Paid invoice');
+    if (typeof billingOnPaid_ === 'function') { try { billingOnPaid_(quote, info.by || (/toyyib|fpx/i.test(String(quote.Payment_Method)) ? 'ToyyibPay' : 'Owner')); } catch (billErr) { try { billLog_('Billing', quote.Quote_ID, 'Could not apply the payment to billing: ' + billErr.message, 'System', {}); } catch (ignore) {} } }
     payNotifyOwner_('Payment received: ' + quote.Quote_ID, payMoney_(quote, amountNumber_(quote.Amount_Paid)) + ' via ' + quote.Payment_Method + ' from ' + quote.Customer_Name + '.\nReceipt ' + quote.Receipt_No + ' has been issued.');
     if (!info.quiet) payEmailCustomer_(quote, 'receipt');
   }
@@ -485,6 +505,7 @@ function adminConfirmPayment_(body) {
   var quote = loadQuote_(String(body.quoteId || ''));
   if (!quote) throw new Error('Quotation not found.');
   if (String(quote.Payment_Status) === 'Paid') return { ok: true, message: 'Already marked as paid.' };
+  if (billScheduled_(quote)) throw new Error('This quotation is paid in milestones. Confirm the payment on a milestone invoice (Billing tab).');
   var amount = body.amount === '' || body.amount == null ? amountDue_(quote) : Number(body.amount);
   if (!isFinite(amount) || amount <= 0) throw new Error('Enter the amount you received.');
   if (amount + 0.005 < amountDue_(quote)) throw new Error('Amount received is less than the invoice total. Record the full payment, or issue a partial receipt from the document tools.');
@@ -509,6 +530,7 @@ function adminResetPayment_(quoteId) {
   var quote = loadQuote_(String(quoteId || ''));
   if (!quote) throw new Error('Quotation not found.');
   if (String(quote.Payment_Status || '') === '') return { ok: true, message: 'Already unpaid.' };
+  if (quote.Doc_Kind === 'Invoice') throw new Error('A billing invoice that was marked paid cannot be reset here, because the subscription or milestone has already moved on. Contact support or fix it in the sheet.');
   updateQuoteFields_(quote.Quote_ID, {
     Payment_Status: '', Payment_Method: '', Payment_Ref: '', Amount_Paid: '', Paid_At: '', Receipt_No: '',
     Status: quote.Accepted_At ? 'Accepted' : 'Emailed'
@@ -543,12 +565,13 @@ function adminMarkAccepted_(body) {
     if (!quote) throw new Error('Quotation not found.');
     if (quote.Accepted_At) return { ok: true, message: quoteId + ' was already accepted.', quote: null };
     if (String(quote.Status) === 'Cancelled' || String(quote.Status) === 'Declined') throw new Error('This quotation is closed. Create a new one instead.');
+    if (quote.Superseded_By) throw new Error(quote.Quote_ID + ' was replaced by ' + quote.Superseded_By + '. Only the latest revision can be accepted.');
     if (amountDue_(quote) <= 0) throw new Error('This quotation has no amount to invoice.');
     updateQuoteFields_(quoteId, {
       Accepted_At: new Date().toISOString(),
       Accepted_By: safeCell_('Owner, for ' + (who || String(quote.Customer_Name || 'the customer'))),
-      Invoice_No: 'INV-' + quoteId,
-      Due_Date: "'" + invoiceDueOnAccept_(),
+      Invoice_No: billScheduled_(quote) ? '' : 'INV-' + quoteId,
+      Due_Date: billScheduled_(quote) ? '' : "'" + invoiceDueOnAccept_(),
       Status: 'Accepted'
     });
   } finally { lock.releaseLock(); }
@@ -559,7 +582,9 @@ function adminMarkAccepted_(body) {
 
 /** Shared by online and owner acceptance: the request is Won and the customer type is refreshed. */
 function afterAccepted_(quote, by) {
-  logPayment_(quote, 'Invoice issued', { by: by || 'Customer' });
+  if (typeof revLog_ === 'function') revLog_(quote, 'Accepted by ' + (quote.Accepted_By || by || 'the customer'), by || 'Customer');
+  if (billScheduled_(quote)) { if (typeof billingOnAccepted_ === 'function') { try { billingOnAccepted_(quote); } catch (billErr) { /* the daily job retries */ } } }
+  else logPayment_(quote, 'Invoice issued', { by: by || 'Customer' });
   try { if (quote.Request_Reference) setRequestStatus_(String(quote.Request_Reference), 'Won'); } catch (ignore) {}
   if (typeof syncCustomerForQuote_ === 'function') syncCustomerForQuote_(quote.Quote_ID, 'Accepted quotation');
 }

@@ -29,7 +29,10 @@ var REG_ = {
   UNASSIGNED: '(unassigned)',
   REGISTRY_HEADERS: ['Slug', 'Product_Name', 'Type', 'Status', 'Public_Page', 'App_Link', 'Preview_Link', 'Owner_Notes', 'Connector', 'Connector_Base_URL', 'Capabilities', 'Sort_Order', 'Updated_At'],
   STAGE_HEADERS: ['Applies_To', 'Order', 'Stage', 'Requires_Company', 'Ready_Gate'],
-  PLAN_HEADERS: ['Product_Slug', 'Plan_ID', 'Plan_Name', 'Price', 'Billing', 'Seats', 'Entitlements', 'Active', 'Sort_Order'],
+  PLAN_HEADERS: ['Product_Slug', 'Plan_ID', 'Plan_Name', 'Price', 'Billing', 'Seats', 'Entitlements', 'Active', 'Sort_Order',
+    // Billing (Phase B). All blank until the owner fills them; nothing here is ever guessed. Seats = seats included.
+    'Tier', 'Monthly_Price', 'Annual_Price', 'Setup_Fee', 'Extra_Branch_Monthly', 'Seat_Pack_Size', 'Seat_Pack_Price', 'Billing_Type', 'Branches_Included'],
+  BILLING_TYPES: ['subscription', 'one-off'],
   MESSAGE_HEADERS: ['Product_Slug', 'Kind', 'Text'],
   ADMIN_ACTIONS: ['adminProductSave', 'adminProductDelete', 'adminStageTemplateSave', 'adminPlanSave', 'adminMessageSave'],
   // Built-in stage lists. Used to seed Stage_Templates, and as the fallback when a sheet row set is missing or empty.
@@ -219,7 +222,10 @@ function regPlans_(slug) {
   var s = slugify_(slug || '');
   return DB.listInOrder(REG_.TAB_PLANS, 2000).filter(function (p) { return slugify_(p.Product_Slug) === s; }).map(function (p) {
     return { slug: s, id: String(p.Plan_ID || '').trim(), name: String(p.Plan_Name || '').trim(), price: String(p.Price || '').trim(), billing: String(p.Billing || '').trim(),
-      seats: String(p.Seats || '').trim(), entitlements: regList_(p.Entitlements), active: String(p.Active || 'TRUE').toUpperCase() !== 'FALSE', sortOrder: Number(p.Sort_Order) || 0 };
+      seats: String(p.Seats || '').trim(), entitlements: regList_(p.Entitlements),
+      tier: String(p.Tier || '').trim(), monthlyPrice: String(p.Monthly_Price || '').trim(), annualPrice: String(p.Annual_Price || '').trim(), setupFee: String(p.Setup_Fee || '').trim(),
+      branchMonthly: String(p.Extra_Branch_Monthly || '').trim(), packSize: String(p.Seat_Pack_Size || '').trim(), packPrice: String(p.Seat_Pack_Price || '').trim(),
+      billingType: String(p.Billing_Type || '').trim().toLowerCase(), branchesIncluded: String(p.Branches_Included || '').trim(), active: String(p.Active || 'TRUE').toUpperCase() !== 'FALSE', sortOrder: Number(p.Sort_Order) || 0 };
   }).filter(function (p) { return p.id; }).sort(function (a, b) { return a.sortOrder - b.sortOrder; });
 }
 
@@ -328,6 +334,15 @@ function regOverviewCompute_(data, today) {
   (data.quotes || []).forEach(function (q) {
     var o = row(regQuoteSlug_(q, ctx)), status = String(q.Status || '');
     var paid = String(q.Payment_Status || '') === 'Paid';
+    // Billing invoices (subscriptions, milestones) are not sales quotations: they count only as paid or overdue.
+    if (q.Doc_Kind === 'Invoice') {
+      if (status === 'Cancelled') return;
+      if (paid) { o.paid++; if (q.Customer_ID) o._cust[q.Customer_ID] = true; }
+      var dueI = String(q.Due_Date || '').replace(/^'/, '').slice(0, 10);
+      if (!paid && dueI && /^\d{4}-\d{2}-\d{2}$/.test(dueI) && dueI < today) o.overdue++;
+      return;
+    }
+    if (status === 'Superseded') return;
     // Out = given to the customer (emailed, or opened in WhatsApp) and not yet accepted, declined or cancelled.
     if (q.Sent_At && !q.Accepted_At && ['Declined', 'Cancelled', 'Expired'].indexOf(status) === -1) o.quotesOut++;
     if (q.Accepted_At) o.accepted++;
@@ -452,16 +467,30 @@ function regSavePlan_(input) {
   if (!slug || !id || !name) throw new Error('A plan needs a product, an id and a name.');
   var price = cleanText_(input.price, 20);
   if (price && !/^\d+(\.\d{1,2})?$/.test(price)) throw new Error('The price must be a number such as 99 or 99.50, or blank.');
+  // Billing columns are only written when the caller sends them, so an older call never blanks a price.
+  var extra = {}, money = { monthlyPrice: 'Monthly_Price', annualPrice: 'Annual_Price', setupFee: 'Setup_Fee', branchMonthly: 'Extra_Branch_Monthly', packPrice: 'Seat_Pack_Price' };
+  Object.keys(money).forEach(function (k) {
+    if (!Object.prototype.hasOwnProperty.call(input, k)) return;
+    var v = cleanText_(input[k], 20);
+    if (v && !/^\d+(\.\d{1,2})?$/.test(v)) throw new Error('Prices are numbers such as 99 or 99.50, or blank (' + k + ').');
+    extra[money[k]] = v;
+  });
+  if (Object.prototype.hasOwnProperty.call(input, 'packSize')) { var ps = cleanText_(input.packSize, 6); if (ps && !/^[1-9]\d{0,3}$/.test(ps)) throw new Error('The seat pack size is a whole number such as 5.'); extra.Seat_Pack_Size = ps; }
+  if (Object.prototype.hasOwnProperty.call(input, 'branchesIncluded')) { var bi = cleanText_(input.branchesIncluded, 6); if (bi && !/^\d{1,4}$/.test(bi)) throw new Error('Branches included is a whole number.'); extra.Branches_Included = bi; }
+  if (Object.prototype.hasOwnProperty.call(input, 'tier')) extra.Tier = cleanText_(input.tier, 30);
+  if (Object.prototype.hasOwnProperty.call(input, 'billingType')) { var bt = cleanText_(input.billingType, 20).toLowerCase(); if (bt && REG_.BILLING_TYPES.indexOf(bt) === -1) throw new Error('Billing type is subscription or one-off.'); extra.Billing_Type = bt; }
   var rec = { Product_Slug: slug, Plan_ID: id, Plan_Name: name, Price: price, Billing: cleanText_(input.billing, 30), Seats: cleanText_(input.seats, 10),
     Entitlements: (Array.isArray(input.entitlements) ? input.entitlements : regList_(input.entitlements)).map(function (e) { return cleanText_(e, 40); }).filter(Boolean).join('|'),
     Active: input.active === false || String(input.active).toUpperCase() === 'FALSE' ? 'FALSE' : 'TRUE', Sort_Order: String(Math.max(0, Math.floor(Number(input.sortOrder) || 0))) };
+  Object.keys(extra).forEach(function (k) { rec[k] = extra[k]; });
   if (!DB.updateWhere(REG_.TAB_PLANS, { Product_Slug: slug, Plan_ID: id }, rec)) DB.insert(REG_.TAB_PLANS, REG_.PLAN_HEADERS, rec);
   return { ok: true, message: 'Saved plan ' + name + '.' };
 }
 
 function regSaveMessage_(input) {
   var slug = slugify_(cleanText_(input.productSlug, 60)), kind = String(input.kind || '').toLowerCase(), text = String(input.text == null ? '' : input.text).trim().slice(0, 1500);
-  if (kind !== 'followup' && kind !== 'reminder') throw new Error('Kind must be followup or reminder.');
+  var kinds = ['followup', 'reminder'].concat(typeof BILL_ !== 'undefined' ? BILL_.MESSAGE_KINDS : []);
+  if (kinds.indexOf(kind) === -1) throw new Error('Kind must be ' + kinds.join(', ') + '.');
   var rec = { Product_Slug: slug, Kind: kind, Text: text };
   if (!DB.updateWhere(REG_.TAB_MESSAGES, { Product_Slug: slug, Kind: kind }, rec)) DB.insert(REG_.TAB_MESSAGES, REG_.MESSAGE_HEADERS, rec);
   return { ok: true, message: 'Saved the ' + kind + ' wording.' };

@@ -261,7 +261,7 @@ function setupReadyProblems_(project, quote, checklist, confirm) {
   if (!project.ProEasePlus_Company_ID) p.push('Create the ProEase+ company first.');
   if (project.Setup_Status === SETUP_.STATUS_READY) p.push('This company is already marked ready.');
   if (confirm.paymentConfirmed !== true) p.push('Confirm that payment is confirmed.');
-  else if (!quote || String(quote.Payment_Status) !== 'Paid') p.push('The quotation is not marked Paid in Labs.');
+  else if (!quote || (String(quote.Payment_Status) !== 'Paid' && !(typeof billScheduleComplete_ === 'function' && billScheduleComplete_(quote)))) p.push('The quotation is not marked Paid in Labs.');
   if (confirm.filesImported !== true) p.push('Confirm that the master files are imported.');
   else if (!(checklist || []).some(function (f) { return f.status === 'Imported' || f.status === 'Checked'; })) p.push('No master file has been imported yet.');
   if (confirm.ownerInvited !== true) p.push('Confirm that the customer\'s owner has been invited.');
@@ -384,7 +384,8 @@ function setupAdminAction_(body) {
 function setupApprove_(body) {
   var quote = findQuote_(cleanText_(body.quoteId, 60));
   if (!quote) throw new Error('Quotation not found.');
-  if (String(quote.Payment_Status) !== 'Paid') throw new Error('Payment is not confirmed for ' + quote.Quote_ID + '. Confirm the payment before approving setup.');
+  var paidEnough = String(quote.Payment_Status) === 'Paid' || (typeof billScheduleStarted_ === 'function' && billScheduleStarted_(quote));
+  if (!paidEnough) throw new Error('Payment is not confirmed for ' + quote.Quote_ID + '. Confirm the payment before approving setup.');
   var months = setupMonths_(body.months);
   var start = normYmd_(body.startDate) || setupToday_();
   var target = normYmd_(body.targetDate) || setupAddMonths_(start, months);
@@ -471,6 +472,8 @@ function setupStage_(body) {
     Setup_Stage: to,
     Setup_Timeline_JSON: setupEvent_(project, 'Stage: ' + project.Setup_Stage + ' to ' + to + (note ? ' - ' + note : ''), setupWho_(body))
   });
+  // A payment schedule may have a milestone that falls due at this stage; the daily job would also catch it.
+  if (typeof billIssueMilestones_ === 'function') { try { billIssueMilestones_(billToday_(), '', null); } catch (ignore) {} }
   return { ok: true, stage: to, message: 'Moved to ' + to + '.' };
 }
 

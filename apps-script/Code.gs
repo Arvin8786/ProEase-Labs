@@ -201,7 +201,8 @@ function requireSession_(token) {
 }
 
 function ownerOnlyAction_(action) {
-  return ['adminQuoteMarkAccepted', 'adminCustomersRebuild', 'adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage', 'adminEnquiryAdd'].indexOf(action) !== -1 ||
+  return (typeof BILL_ !== 'undefined' && BILL_.ADMIN_ACTIONS.indexOf(action) !== -1) || (typeof REV_ !== 'undefined' && REV_.ADMIN_ACTIONS.indexOf(action) !== -1) ||
+    ['adminQuoteMarkAccepted', 'adminCustomersRebuild', 'adminProjectSave', 'adminUserSave', 'adminFeatureSave', 'adminRequestUpdate', 'adminQuoteSave', 'adminQuotePdf', 'adminQuoteDocument', 'adminQuoteEmail', 'adminQuotePayLink', 'adminQuoteConfirmPayment', 'adminQuoteRejectPayment', 'adminQuoteResetPayment', 'adminCustomerSave', 'adminQuoteMessage', 'adminEnquiryAdd'].indexOf(action) !== -1 ||
     (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(action) !== -1) ||
     (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(action) !== -1) ||
     (typeof SETUP_ADMIN_ACTIONS_ !== 'undefined' && SETUP_ADMIN_ACTIONS_.indexOf(action) !== -1);
@@ -281,12 +282,16 @@ function adminAction_(body) {
       setupImports: body.sessionRole === 'owner' && typeof setupImportRows_ === 'function' ? setupImportRows_() : [],
       setupStages: typeof SETUP_ !== 'undefined' ? SETUP_.STAGES : [],
       registry: typeof regAdminData_ === 'function' ? regAdminData_(body.sessionRole === 'owner') : null,
+      // Billing: owner gets everything; the team gets a read-only list without contact details.
+      billing: typeof billingAdminData_ === 'function' ? billingAdminData_(body.sessionRole === 'owner') : null,
       setupFileStatuses: typeof SETUP_ !== 'undefined' ? SETUP_.FILE_STATUSES : []
     };
   }
   if (typeof INTAKE_ADMIN_ACTIONS_ !== 'undefined' && INTAKE_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return intakeAdminAction_(body);
   if (typeof BIJAK_ADMIN_ACTIONS_ !== 'undefined' && BIJAK_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return bijakAdminAction_(body);
   if (typeof REG_ !== 'undefined' && REG_.ADMIN_ACTIONS.indexOf(body.action) !== -1) return regAdminAction_(body);
+  if (typeof BILL_ !== 'undefined' && BILL_.ADMIN_ACTIONS.indexOf(body.action) !== -1) return billingAdminAction_(body);
+  if (typeof REV_ !== 'undefined' && REV_.ADMIN_ACTIONS.indexOf(body.action) !== -1) return revisionAdminAction_(body);
   if (body.action === 'adminOverview') return { ok: true, overview: regOverview_(String(body.product || '')) };
   if (typeof SETUP_ADMIN_ACTIONS_ !== 'undefined' && SETUP_ADMIN_ACTIONS_.indexOf(body.action) !== -1) return setupAdminAction_(body);
   if (body.action === 'adminProjectSave') return saveProject_(body.project || {});
@@ -457,7 +462,8 @@ function addManualEnquiry_(input, body) {
 function projectHeaders_() { return typeof SETUP_PROJECT_HEADERS_ !== 'undefined' ? SEED.projectHeaders.concat(SETUP_PROJECT_HEADERS_) : SEED.projectHeaders; }
 function enquiryHeaders_() { return SEED.enquiryHeaders.indexOf('Customer_ID') === -1 ? SEED.enquiryHeaders.concat(['Customer_ID']) : SEED.enquiryHeaders; }
 function quoteHeaders_() {
-  return SEED.quoteHeaders.concat(['Customer_ID', 'Due_Date', 'Project_ID', 'Product_Slug'].filter(function (h) { return SEED.quoteHeaders.indexOf(h) === -1; }));
+  var extra = ['Customer_ID', 'Due_Date', 'Project_ID', 'Product_Slug'].concat(typeof BILL_ !== 'undefined' ? BILL_.QUOTE_COLUMNS : []);
+  return SEED.quoteHeaders.concat(extra.filter(function (h) { return SEED.quoteHeaders.indexOf(h) === -1; }));
 }
 
 function saveQuote_(input) {
@@ -532,6 +538,8 @@ function saveQuote_(input) {
     });
     if (changed && ['Accepted', 'Payment Submitted', 'Paid'].indexOf(String(existingQuote.Status)) !== -1) throw new Error('This quotation was accepted by the customer and can no longer be edited. Create a new quotation instead.');
     PAY_COLUMNS_.forEach(function (c) { quote[c] = existingQuote[c] || ''; });
+    // Billing and revision columns are never blanked by an ordinary save.
+    if (typeof BILL_ !== 'undefined') BILL_.QUOTE_COLUMNS.forEach(function (c) { quote[c] = existingQuote[c] || ''; });
     if (normYmd_(existingQuote.Valid_Until) === quote.Valid_Until) quote.Validity_Days = amountNumber_(existingQuote.Validity_Days) || quote.Validity_Days;
     if (!existingQuote.Accepted_At && quote.Valid_Until < today) throw new Error('The "valid until" date has passed. Choose today or a later date so the customer can still accept it.');
     quote.Created_At = existingQuote.Created_At || quote.Created_At;
@@ -834,6 +842,9 @@ function onOpen() {
     .addItem('ProEase+ setup: check signing secret', 'checkSigningSecret')
     .addItem('Product connector: set signing secret', 'configureProductSecret')
     .addItem('Product connector: check secrets', 'checkProductSecrets')
+    .addSeparator()
+    .addItem('Billing: install the daily job', 'billingInstallTrigger')
+    .addItem('Billing: run now', 'billingRunNow')
     .addToUi();
 }
 
@@ -908,6 +919,7 @@ function setupSheets() {
   if (typeof setupIntakeTabs_ === 'function') setupIntakeTabs_();
   if (typeof setupSetupTabs_ === 'function') setupSetupTabs_();
   if (typeof regSetup_ === 'function') regSetup_();
+  if (typeof billSetupTabs_ === 'function') billSetupTabs_();
 
   // Billing settings and the payment ledger, then the customer list from existing records.
   if (companyKeys.indexOf('invoice_due_days') === -1) {
