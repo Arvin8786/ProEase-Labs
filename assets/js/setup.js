@@ -171,6 +171,7 @@
 
   function render() {
     renderList();
+    renderSeatAlerts();
     var box = el('setup-detail'); box.textContent = '';
     var p = project();
     if (!p) { box.appendChild(h('div', { class: 'empty', text: 'Select a project, or approve a paid quotation to start one.' })); return; }
@@ -183,6 +184,7 @@
       summaries[p.Project_ID] && summaries[p.Project_ID].entitlements ? fact('Seats', Core.seatsLine(summaries[p.Project_ID].entitlements)) : null,
       summaries[p.Project_ID] && summaries[p.Project_ID].loginCode ? fact('Login code', summaries[p.Project_ID].loginCode) : null, fact('Approved', (p.Approved_By ? p.Approved_By + ', ' : '') + (timeline(p)[0] ? when(timeline(p)[0].at) : ''))
     ]));
+    var sc = seatCard(p); if (sc) box.appendChild(sc);
     box.appendChild(detailsCard(p));
     box.appendChild(stagesCard(p));
     if (oneTime[p.Project_ID]) box.appendChild(oneTimeCard(p));
@@ -190,9 +192,61 @@
     if (pn.company) box.appendChild(companyCard(p));
     if (pn.files) box.appendChild(filesCard(p));
     if (pn.history) box.appendChild(historyCard(p));
+    if (pn.exportData) box.appendChild(exportCard(p));
     if (pn.entitlements) box.appendChild(entitlementsCard(p));
     if (pn.ready) box.appendChild(readyCard(p, q));
     box.appendChild(timelineCard(p));
+  }
+
+
+  /* --- seat flag (the product's own overSeatLimit / overBy from its summary) --- */
+  function seatCard(p) {
+    var sum = summaries[p.Project_ID];
+    if (!sum || !sum.overSeatLimit) return null;
+    var e = sum.entitlements, line = e ? Core.seatsLine(e) + '.' : '';
+    return h('section', { class: 'setup-card seat-alert', role: 'alert', style: 'border:2px solid #b42318;background:#fef3f2' }, [
+      h('strong', { style: 'color:#b42318', text: 'Over seat limit: ' + sum.overBy + ' over' }),
+      line ? h('p', { text: line }) : null,
+      h('p', { class: 'muted', text: 'The company has more active accounts than it pays for. Either add seats (Billing, then Send to product), or ask the company to switch some accounts off. Labs does not switch anything off. This card clears by itself once the product no longer reports it.' }),
+      h('div', { class: 'setup-inline' }, [h('button', { type: 'button', class: 'button small ghost', text: 'Open Billing', onclick: function () { A.showView('billing'); } }), h('button', { type: 'button', class: 'button small ghost', text: 'Refresh now', onclick: function () { loadSummary(p); } })])
+    ]);
+  }
+  /** Overview strip: one line per project whose last summary says it is over its seats. Cleared when the summary stops saying it. */
+  function renderSeatAlerts() {
+    var box = el('seat-alerts'); if (!box) return;
+    box.textContent = '';
+    var hits = projects().filter(function (p) { return summaries[p.Project_ID] && summaries[p.Project_ID].overSeatLimit; });
+    box.hidden = !hits.length;
+    hits.forEach(function (p) {
+      box.appendChild(h('div', { class: 'seat-alert', role: 'alert', style: 'border:2px solid #b42318;background:#fef3f2;padding:10px 14px;border-radius:8px;margin:8px 0' }, [
+        h('strong', { style: 'color:#b42318', text: 'Over seat limit: ' + summaries[p.Project_ID].overBy + ' over' }), h('span', { text: ' · ' + (p.Project_Name || p.Project_Code) + ' · ' + pname(p) + ' ' }),
+        h('button', { type: 'button', class: 'button small ghost', text: 'Open', onclick: function () { open(p.Project_ID); A.showView('setup'); } })]));
+    });
+  }
+  /** Reads every project's summary once per session so the overview flag works without opening each project. */
+  function summariesForOverview() {
+    projects().filter(function (p) { return p.ProEasePlus_Company_ID && panelsOf(p).counts && !summaryAsked[p.Project_ID]; }).slice(0, 25).forEach(function (p, i) {
+      summaryAsked[p.Project_ID] = true; setTimeout(function () { autoSummary(p); }, i * 600);
+    });
+  }
+
+  /* --- download the company's current data (owner only; the file goes to the device and is kept nowhere) --- */
+  function exportCard(p) {
+    var loaded = templates[p.Project_ID] || [], pick = h('select', { id: 'export-pick', 'aria-label': 'What to download' }, [opt('', 'Everything (zip)')].concat(loaded.map(function (t) { return opt(t.key, t.name); })));
+    return card('Download current data', 'The company\u2019s real rows, as ProEase+ holds them right now', [
+      h('p', { class: 'muted', text: 'You get only the rows the company really has, with no blank rows. The file goes straight to this device. Labs does not keep it, and it is not saved in the sheet, the log or this browser. Treat it as private customer data.' }),
+      !loaded.length ? h('p', { class: 'muted', text: 'Load the template list above to choose a single template; "Everything" works without it.' }) : null,
+      h('div', { class: 'setup-inline' }, [pick, h('button', { type: 'button', class: 'button small primary', text: 'Download', disabled: !p.ProEasePlus_Company_ID, onclick: function () { exportData(p, pick.value); } })]),
+      !p.ProEasePlus_Company_ID ? h('p', { class: 'muted', text: 'Create the ProEase+ company first.' }) : null
+    ]);
+  }
+  function exportData(p, templateId) {
+    run('Downloading current data', function (onStatus) {
+      return plus(p, 'labs:export', {}, { path: Core.API.exportData, method: 'POST', json: Core.exportBody(templateId), retries5xx: 1 }, onStatus).then(function (r) {
+        var f = Core.exportFile(r.data, templateId ? Core.safeFilename(templateId, 'data') + '.csv' : 'company-data.zip');
+        saveBlob(f.blob, f.fileName);
+      });
+    }, function () { A.message('Download started. It is saved only on this device.', 'success'); });
   }
 
   /* --- address, duration, target date --- */
@@ -438,6 +492,8 @@
   function setFile(p, tpl, fields, msg) {
     return run(msg || 'Saving', function () { return sheet('adminSetupFile', Object.assign({ projectId: p.Project_ID, template: tpl.key, name: tpl.name }, fields)); }, function () { reload(); });
   }
+  // Plain wording shown only when ProEase+ sends no description of its own for a template. Newer templates appear from the list automatically.
+  var PLAIN = { taxes: 'Tax codes and rates (for example SST or GST) used on sales and purchases.', staff: 'Your people with their reporting line: who each person reports to, their job level and who deputises.' };
   function fileRow(p, x, sum) {
     var row = x.row, tpl = x.tpl, auto = row.status === 'Previewed' || row.status === 'Imported';
     var select = h('select', { 'aria-label': 'Status of ' + x.name }, [].concat(auto ? [opt(row.status, row.status + ' (automatic)', { disabled: true })] : [], ['Not sent', 'Sent', 'Received'].concat(row.status === 'Imported' || row.status === 'Checked' ? ['Checked'] : []).map(function (s) { return opt(s, s); })));
@@ -454,7 +510,7 @@
     ]);
     var controls = h('div', { class: 'setup-inline' }, [select, note]);
     if (tpl.fileName) controls.appendChild(h('button', { type: 'button', class: 'button small ghost', text: 'Download blank', onclick: function () { run('Downloading ' + x.name, function (s) { return download(p, tpl, s); }); } }));
-    return h('article', { class: 'setup-file' }, [head, tpl.description ? h('p', { class: 'muted', text: tpl.description }) : null, dates ? h('p', { class: 'muted', text: dates }) : null, controls]);
+    return h('article', { class: 'setup-file' }, [head, (tpl.description || PLAIN[x.key]) ? h('p', { class: 'muted', text: tpl.description || PLAIN[x.key] }) : null, dates ? h('p', { class: 'muted', text: dates }) : null, controls]);
   }
 
   /* --- choose files, preview, apply (one ProEase+ preview covers every file chosen) --- */
@@ -693,9 +749,10 @@
     el('setup-project').addEventListener('change', function () { var ex = (S().projects || []).filter(function (p) { return p.Project_ID === el('setup-project').value; })[0]; if (ex) el('setup-name').value = ex.Project_Name; });
     el('setup-months').addEventListener('input', syncTarget); el('setup-start').addEventListener('input', syncTarget);
   });
-  document.addEventListener('proease:data', function () { if (A && A.isOwner()) { if (selected && !project()) selected = ''; render(); } });
+  document.addEventListener('proease:data', function () { if (A && A.isOwner()) { if (selected && !project()) selected = ''; render(); summariesForOverview(); } });
   window.ProEaseSetupSelected = function () { return selected; };
   window.ProEaseSetupSeats = function (id) { return summaries[id] && summaries[id].entitlements || null; };
+  window.ProEaseSetupSeatFlag = function (id) { return summaries[id] ? { over: !!summaries[id].overSeatLimit, by: summaries[id].overBy || 0 } : null; };
   document.addEventListener('proease:signout', function () { selected = ''; templates = {}; templateErrors = {}; previews = {}; picked = {}; summaries = {}; summaryAsked = {}; oneTime = {}; ticks = {}; if (el('setup-detail')) { el('setup-detail').textContent = ''; el('setup-list').textContent = ''; } });
   window.ProEaseSetup = {
     open: function (projectId) {

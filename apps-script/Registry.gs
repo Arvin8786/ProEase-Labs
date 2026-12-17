@@ -25,7 +25,7 @@ var REG_ = {
   TYPES: ['software_product', 'custom_build', 'service'],
   STATUSES: ['live', 'prototype', 'planned', 'retired'],
   CONNECTORS: ['none', 'proease-plus', 'bijaklearn', 'generic-signed'],
-  CAPS: ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary'],
+  CAPS: ['create_account', 'import_data', 'export_data', 'set_entitlements', 'set_status', 'summary'],
   UNASSIGNED: '(unassigned)',
   REGISTRY_HEADERS: ['Slug', 'Product_Name', 'Type', 'Status', 'Public_Page', 'App_Link', 'Preview_Link', 'Owner_Notes', 'Connector', 'Connector_Base_URL', 'Capabilities', 'Sort_Order', 'Updated_At'],
   STAGE_HEADERS: ['Applies_To', 'Order', 'Stage', 'Requires_Company', 'Ready_Gate'],
@@ -57,7 +57,7 @@ var REG_CONNECTOR_DEFS_ = {
   'none': { id: 'none', label: 'None (quote, invoice and track only)', mode: 'none', caps: [], routes: {}, ownTab: '' },
   'proease-plus': {
     id: 'proease-plus', label: 'ProEase+', mode: 'signed-direct', secretProp: 'LABS_SIGNING_SECRET', legacySecret: true,
-    caps: ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary'],
+    caps: ['create_account', 'import_data', 'export_data', 'set_entitlements', 'set_status', 'summary'],
     routes: {
       createAccount: { scope: 'labs:company', method: 'POST', path: '/api/labs/company' },
       restoreOwner: { scope: 'labs:restoreOwner', method: 'POST', path: '/api/labs/company/restore-owner' },
@@ -67,12 +67,13 @@ var REG_CONNECTOR_DEFS_ = {
       importReport: { scope: 'labs:import:report', method: 'POST', path: '/api/labs/import/report' },
       setEntitlements: { scope: 'labs:entitlements', method: 'POST', path: '/api/labs/company/entitlements' },
       setStatus: { scope: 'labs:status', method: 'POST', path: '/api/labs/company/status' },
+      exportData: { scope: 'labs:export', method: 'POST', path: '/api/labs/company/export' },
       summary: { scope: 'labs:summary', method: 'GET', path: '/api/labs/company/summary' }
     }, ownTab: ''
   },
   'generic-signed': {
     id: 'generic-signed', label: 'Generic signed connector', mode: 'signed-direct', secretProp: 'LABS_SIGNING_SECRET', legacySecret: false,
-    caps: ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary'],
+    caps: ['create_account', 'import_data', 'export_data', 'set_entitlements', 'set_status', 'summary'],
     routes: {
       createAccount: { scope: 'labs:company', method: 'POST', path: '/api/labs/company' },
       restoreOwner: { scope: 'labs:restoreOwner', method: 'POST', path: '/api/labs/company/restore-owner' },
@@ -82,6 +83,7 @@ var REG_CONNECTOR_DEFS_ = {
       importReport: { scope: 'labs:import:report', method: 'POST', path: '/api/labs/import/report' },
       setEntitlements: { scope: 'labs:entitlements', method: 'POST', path: '/api/labs/company/entitlements' },
       setStatus: { scope: 'labs:status', method: 'POST', path: '/api/labs/company/status' },
+      exportData: { scope: 'labs:export', method: 'POST', path: '/api/labs/company/export' },
       summary: { scope: 'labs:summary', method: 'GET', path: '/api/labs/company/summary' }
     }, ownTab: ''
   },
@@ -95,7 +97,7 @@ var REG_CONNECTOR_DEFS_ = {
 var REG_SCOPE_CAP_ = {
   'labs:company': 'create_account', 'labs:restoreOwner': 'create_account',
   'labs:templates': 'import_data', 'labs:import:preview': 'import_data', 'labs:import:apply': 'import_data', 'labs:import:report': 'import_data',
-  'labs:entitlements': 'set_entitlements', 'labs:status': 'set_status', 'labs:summary': 'summary'
+  'labs:export': 'export_data', 'labs:entitlements': 'set_entitlements', 'labs:status': 'set_status', 'labs:summary': 'summary'
 };
 
 function regConnector_(id) { return REG_CONNECTOR_DEFS_[String(id || 'none')] || REG_CONNECTOR_DEFS_['none']; }

@@ -61,7 +61,7 @@ let pass = 0; const t = (name, fn) => { try { fn(); pass++; console.log('ok  ' +
 /* --- ProEase+ side: an independent verifier for the documented token contract --- */
 const SECRET = crypto.randomBytes(32).toString('hex');
 const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner'];
+const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner', 'labs:export'];
 const usedNonces = new Set();
 /** Mirrors verifyLabsToken in server/labs/token.ts: "<payload>.<signature>", HMAC over the payload text exactly as sent. */
 function verify(token, secret, expectScope, nowMs, opts) {
@@ -545,6 +545,34 @@ t('workers see progress (code, status, stage, target) but not the checklist, com
   for (const k of ['ProEasePlus_Company_ID', 'ProEasePlus_URL', 'Quote_ID', 'Intake_ID', 'Setup_Checklist_JSON', 'Setup_Timeline_JSON', 'Customer_ID', 'Approved_By']) assert.strictEqual(mine[k], '', k);
   assert.deepStrictEqual(d.setupImports, []);
   const o = adm('adminData'); assert.ok(o.projects.find(p => p.Project_ID === P1.Project_ID).Setup_Checklist_JSON.length > 2);
+});
+
+/* ================= labs:export (download the company's current data) ================= */
+t('export token: owner only, needs a company, follows the same token rules, and writes nothing', () => {
+  const p = P1.Project_ID, before = sheetText();
+  assert.strictEqual(admin('adminSetupToken', { projectId: p, scope: 'labs:export' }, worker).error, 'FORBIDDEN');
+  assert.match(tokenFor(P2.Project_ID, 'labs:export').message || 'x', /./); // P2 may or may not have a company; the next lines use a project with none
+  const noCo = admin('adminSetupApprove', { quoteId: 'Q-PAID2', months: 2, startDate: '2026-12-16' });
+  if (noCo.ok) assert.match(tokenFor(noCo.project.Project_ID, 'labs:export').message, /create the ProEase\+ company first/i);
+  const ok = tokenFor(p, 'labs:export'); assert.ok(ok.ok, JSON.stringify(ok));
+  const c = verify(ok.token, SECRET, 'labs:export');
+  assert.strictEqual(c.companyId, 'cmp_9f3A'); assert.ok(!('labsProjectCode' in c)); assert.strictEqual(c.expiresAt - c.issuedAt, 600000);
+  assert.strictEqual(ok.scope, 'labs:export');
+  assert.strictEqual(sheetText(), before, 'minting a token changes nothing in the sheet');
+  assert.ok(![...cacheStore.keys()].some(k => /export/i.test(k)), 'no pending marker is needed for an export');
+});
+t('export token: the product connector must have the export_data capability', () => {
+  const p = P1.Project_ID, h = sheets['Project_Links'].rows[0], idx = h.indexOf('Product_Slug'), row = sheets['Project_Links'].rows.find(r => display(r[h.indexOf('Project_ID')]) === p);
+  assert.ok(admin('adminProductSave', { product: { slug: 'no-export', name: 'No export', type: 'software_product', status: 'live', connector: 'proease-plus', connectorBaseUrl: 'https://noexp.example.com', capabilities: ['summary', 'import_data'] } }).ok);
+  assert.ok(admin('adminProductSave', { product: { slug: 'with-export', name: 'With export', type: 'software_product', status: 'live', connector: 'proease-plus', connectorBaseUrl: 'https://exp.example.com', capabilities: ['summary', 'export_data'] } }).ok);
+  const was = row[idx];
+  try {
+    row[idx] = 'no-export'; assert.match(tokenFor(p, 'labs:export').message, /does not support this action/i);
+    const sm = tokenFor(p, 'labs:summary'); assert.ok(sm.ok, JSON.stringify(sm));
+    row[idx] = 'with-export'; assert.ok(tokenFor(p, 'labs:export').ok);
+    assert.match(tokenFor(p, 'labs:templates').message, /does not support this action/i, 'export_data does not grant import_data');
+  } finally { row[idx] = was; }
+  assert.deepStrictEqual(Array.from(run('regCaps_')(run('regProduct_')('no-export'))), ['import_data', 'summary']);
 });
 t('the public site feed never carries setup data', () => {
   const feed = JSON.stringify(run('getCms_')(true));

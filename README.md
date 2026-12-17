@@ -87,6 +87,14 @@ New tabs (created by *1. Set up / repair tabs*, additive only): `Subscriptions`,
 - **Quote negotiation**: the customer page has *Request changes*; the owner issues `QT-xxxx-R2` from the Quotations list. Old links open the latest revision.
 - **Redeploy**: paste `Billing.gs` and `Revisions.gs` with the other scripts, deploy a new version, then run the repair action. See `docs/ADD_A_PRODUCT.md`, section 5.
 
+## Download current data and the seat flag (Phase B2)
+
+- **Download current data** (*Customer setup*, products with the `export_data` capability): choose one template or *Everything (zip)*. The browser gets a 10-minute `labs:export` token from the sheet script (owner only, company must exist) and calls the product directly; the file goes to the device and is never stored in the sheet, logs, browser storage or the page.
+- **Over seat limit**: when the product's summary says `overSeatLimit`, a red card shows on the project, in the Overview and in the Billing health view, with what to do (add seats via Billing, or ask the company to switch accounts off). It clears when the summary stops saying it. A summary is refreshed automatically after every import.
+- Redeploy the Apps Script (new scope and capability), then run the repair action. Nothing in the sheet changes.
+- The route names are from the brief and are not yet confirmed against ProEase+ (see `docs/PROEASE_PLUS_CONTRACT.md`).
+- `node tools/test_export_ui.js` needs Playwright and skips without it.
+
 ## Hosting
 The project is a static site with the repository root as its publish directory and no build command. Set the Apps Script URL in `assets/js/config.js` before publishing.
 

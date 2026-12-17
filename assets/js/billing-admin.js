@@ -170,6 +170,8 @@
     if (sub.Status === 'Past due') problems.push('Overdue'); if (sub.Status === 'Suspended') problems.push('Suspended');
     var e = window.ProEaseSetupSeats && window.ProEaseSetupSeats(projectId), seats = e && e.seatsAllowed != null ? { used: e.seatsUsed, allowed: e.seatsAllowed } : null;
     if (seats && seats.allowed && seats.used >= seats.allowed) problems.push('Seats full (' + seats.used + ' of ' + seats.allowed + ')');
+    var flag = window.ProEaseSetupSeatFlag && window.ProEaseSetupSeatFlag(projectId);
+    if (flag && flag.over) problems.push('Over seat limit: ' + flag.by + ' over');
     box.appendChild(h('p', { text: [sub.Subscription_ID, sub.Status, 'next invoice ' + (sub.Next_Invoice_Date || '-'), seats ? 'seats ' + seats.used + ' of ' + seats.allowed : ''].filter(Boolean).join(' · ') }));
     box.appendChild(h('p', { class: problems.length ? 'remark-due' : 'muted', text: problems.length ? 'Problems: ' + problems.join(', ') : 'No problems.' }));
     return box;

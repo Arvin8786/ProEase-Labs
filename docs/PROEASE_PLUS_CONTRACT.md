@@ -17,6 +17,7 @@ What Labs sends and expects. **ProEase+ is the first connector** (`proease-plus`
 | `GET /api/labs/company/summary` | `labs:summary` |
 | `POST /api/labs/company/entitlements` | `labs:entitlements` |
 | `POST /api/labs/company/restore-owner` | `labs:restoreOwner` |
+| `POST /api/labs/company/export` | `labs:export` (**as briefed, not yet confirmed**, see below) |
 
 ## Create company
 Body: the company fields plus optional `loginCode` (4 to 10 letters or numbers; ProEase+ makes one when it is empty; Labs sends it uppercase and refuses 3 or 11 characters before calling), optional `seatLimit` (default 1) and `extraSeats` (default 0), optional `ownerEmail`.
@@ -35,6 +36,18 @@ Body: any of `tier` (starter|small|growing|chain), `seatLimit`, `extraSeats`, `b
 
 ## Summary
 `loginCode` at the top level; `entitlements {tier, plan, modules, branchLimit, seatLimit, extraSeats, seatsUsed, seatsAllowed}` for seats and plan.
+
+`overSeatLimit` (true or false) and `overBy` (a number) are read when present. Only a literal `true` shows the red "Over seat limit: N over" card; a server that does not send the field shows nothing. The card clears the next time a summary no longer says it (after an import, "Refresh now", or reopening the project).
+
+## Export (download current data)
+`POST /api/labs/company/export`, scope `labs:export`, same token rules (10 minutes, single-use nonce, company bound). Body `{ "templateId": "<id>" }` or `{ "all": true }`. Reply JSON `{ fileName, contentType, base64 }`: one file, or a zip for `all`. Labs also accepts `filename` and `fileBase64` as spellings. The company's real rows only, never blank rows.
+
+**Not confirmed:** when this was written, ProEase_Plus `foundation` (dcd2615) had no export route, no `overSeatLimit` and no `taxes` template, so these names come from the Labs brief. If the real names differ, change `API.exportData` and `exportFile` in `assets/js/setup-core.js` and the route in `apps-script/Registry.gs`.
+
+The Labs side: capability `export_data` (a product's registry Capabilities list; blank means every capability its connector has), minted by `adminSetupToken` with scope `labs:export` (owner only, the company must exist). The browser calls the product with the token and saves the file straight to the device; Labs keeps no copy in the sheet, logs, storage or page.
+
+## Templates
+The list comes from `GET /api/labs/templates`, so new templates (for example `taxes`, or `staff` with reports-to, job level and deputy columns) appear without a Labs change. If ProEase+ sends no description, the Setup panel shows a short plain one for `taxes` and `staff`.
 
 ## Never stored
 Labs keeps the owner link, activation code, login code and owner username in page memory only, shows them once, and never writes them to the sheet, timeline, logs or browser storage.

@@ -128,9 +128,9 @@ t('the public site feed never carries the registry (connector address, notes)', 
 /* ================= registry rules ================= */
 t('capabilities: registry list within the connector\'s own list; blank means everything the connector supports', () => {
   const caps = p => Array.from(run('(function(p){return regCaps_(p)})')(p));
-  assert.deepStrictEqual(caps({ connector: 'proease-plus', capabilities: [] }), ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary']);
+  assert.deepStrictEqual(caps({ connector: 'proease-plus', capabilities: [] }), ['create_account', 'import_data', 'export_data', 'set_entitlements', 'set_status', 'summary']);
   assert.deepStrictEqual(caps({ connector: 'proease-plus', capabilities: ['summary', 'set_entitlements', 'fly'] }), ['set_entitlements', 'summary'], 'a registry list is cut to what the connector supports');
-  assert.deepStrictEqual(caps({ connector: 'generic-signed', capabilities: [] }), ['create_account', 'import_data', 'set_entitlements', 'set_status', 'summary']);
+  assert.deepStrictEqual(caps({ connector: 'generic-signed', capabilities: [] }), ['create_account', 'import_data', 'export_data', 'set_entitlements', 'set_status', 'summary']);
   assert.deepStrictEqual(caps({ connector: 'none', capabilities: ['summary'] }), []);
   assert.deepStrictEqual(caps({ connector: 'bijaklearn', capabilities: [] }), []);
 });

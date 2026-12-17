@@ -33,6 +33,7 @@
     apply: '/api/labs/import/apply',
     report: '/api/labs/import/report',
     entitlements: '/api/labs/company/entitlements',
+    exportData: '/api/labs/company/export',
     restoreOwner: '/api/labs/company/restore-owner'
   };
   // Ids and labels exactly as ProEase+ knows them (src/core/presets and sizeTiers).
@@ -253,6 +254,8 @@
     return {
       status: text(raw.status), stage: text(raw.stage), expectedDate: text(raw.expectedDate), contactLine: text(raw.contactLine),
       loginCode: text(raw.loginCode), entitlements: readEntitlements(raw.entitlements),
+      // The server's own flag. Only a literal true counts; a missing field is treated as not over.
+      overSeatLimit: raw.overSeatLimit === true, overBy: raw.overSeatLimit === true ? Math.max(0, num(raw.overBy)) : 0,
       counts: counts,
       history: (Array.isArray(raw.history) ? raw.history : []).slice(0, 50).map(function (h) { return { templateId: text(h && h.templateId), label: text(h && h.label), status: text(h && h.status), at: text(h && h.at), written: num(h && h.written), added: num(h && h.added), overwritten: num(h && h.overwritten), errorRows: num(h && h.errorRows) }; })
     };
@@ -505,7 +508,19 @@
     return wake(spec.base, { fetch: f, onStatus: spec.onStatus, now: spec.now, setTimeout: spec.setTimeout, clearTimeout: spec.clearTimeout, noticeMs: spec.noticeMs, giveUpMs: spec.giveUpMs }).then(function () { return attempt(0); });
   }
 
+  /** Body of POST /api/labs/company/export: one template, or everything. */
+  function exportBody(templateId) { return templateId ? { templateId: String(templateId) } : { all: true }; }
+  /** The export answer -> { fileName, blob } or throws. Accepts { fileName|filename, base64|fileBase64, contentType }. The file is returned, never kept. */
+  function exportFile(raw, fallbackName) {
+    raw = raw && typeof raw === 'object' ? raw : {};
+    var b64 = text(raw.base64 || raw.fileBase64 || raw.data);
+    if (!b64) throw ApiError('ProEase+ did not send a file. Nothing was downloaded.', {});
+    var blob = base64ToBlob(b64, text(raw.contentType) || undefined);
+    if (!blob.size) throw ApiError('ProEase+ sent an empty file. Nothing was downloaded.', {});
+    return { fileName: safeFilename(text(raw.fileName || raw.filename), fallbackName), blob: blob };
+  }
   var Core = {
+    exportBody: exportBody, exportFile: exportFile,
     API: API, STAGES: STAGES, FILE_STATUSES: FILE_STATUSES, PRESETS: PRESETS, SIZE_TIERS: SIZE_TIERS, PLANS: PLANS, COUNTRIES: COUNTRIES, MAX_ADDONS: MAX_ADDONS,
     stageProblem: stageProblem, readyProblems: readyProblems, applyGate: applyGate, applyBody: applyBody, applyFailure: applyFailure, applyResults: applyResults,
     normaliseTemplates: normaliseTemplates, base64ToBlob: base64ToBlob, summarisePreview: summarisePreview, previewRecord: previewRecord, errorReportCsv: errorReportCsv, summariseCompany: summariseCompany,

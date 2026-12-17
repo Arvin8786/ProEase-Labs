@@ -326,7 +326,7 @@ const BASE = 'https://p.example.com';
 /** One call the way the console makes it: a fresh token each time. */
 const call = (srvr, scope, claims, spec) => Core.request(Object.assign({ base: BASE, token: mint(Object.assign({ scope }, claims)), fetch: srvr.fetch, now: () => 1, setTimeout: () => 0, clearTimeout: () => {}, sleep: () => Promise.resolve() }, spec));
 const xlsx = (id, headers, rows, name) => new File(['TEMPLATE:' + id + '\n' + headers.join(',') + '\n' + rows.map(r => r.join(',')).join('\n')], name || id + '.xlsx');
-const STAFF_H = ['Staff ID', 'Name', 'Email', 'Phone'];
+const STAFF_H = ['Staff ID', 'Name', 'Email', 'Phone', 'Reports to', 'Job level', 'Deputy'];
 const createCompany = async (srvr, code, over) => { const r = await call(srvr, 'labs:company', { labsProjectCode: code }, { path: Core.API.company, method: 'POST', json: Core.buildCompanyPayload(Object.assign(goodForm(), over || {}), code) }); return Core.companyResult(r); };
 const previewOf = async (s, cid, files) => { const form = new FormData(); files.forEach(f => form.append('files', f, f.name)); return Core.summarisePreview((await call(s, 'labs:import:preview', cid, { path: Core.API.preview, method: 'POST', form })).data); };
 const applyOf = (s, cid, pv, conf) => call(s, 'labs:import:apply', cid, { path: Core.API.apply, method: 'POST', json: Core.applyBody(pv, conf || {}) });
@@ -407,7 +407,7 @@ t('flow: a token works once; a wrong signature, wrong scope, expired token and a
 t('flow: templates list (files included) before and after the company; ?id= gives the xlsx', async () => {
   Core.forgetAwake(); const s = newServer();
   const before = await call(s, 'labs:templates', { labsProjectCode: 'PRJ-2026-001' }, { path: Core.API.templates + '?include=files' });
-  const list = Core.normaliseTemplates(before.data); assert.deepStrictEqual(list.map(x => x.key), ['company', 'locations', 'departments', 'products', 'contacts', 'leaveBalances', 'staff']);
+  const list = Core.normaliseTemplates(before.data); assert.deepStrictEqual(list.map(x => x.key), ['company', 'locations', 'departments', 'products', 'contacts', 'leaveBalances', 'staff', 'taxes']);
   assert.ok(list.every(x => x.fileBase64 && /^proease-.+-template\.xlsx$/.test(x.fileName))); assert.ok(Core.base64ToBlob(list[0].fileBase64).size > 5);
   const c = await createCompany(s, 'PRJ-2026-001');
   const one = await call(s, 'labs:templates', { companyId: c.companyId }, { url: Core.templateUrl(BASE, 'staff'), blob: true }); assert.ok(one.data.size > 0);
@@ -487,6 +487,69 @@ t('flow: what the console sends to the sheet script about a preview holds counts
   Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001'), cid = { companyId: c.companyId };
   const pv = await previewOf(s, cid, [xlsx('staff', STAFF_H, [['EMP002', 'SENTINEL-Siti', 'nope', '0123456789']], 'SENTINEL-staff.xlsx')]);
   assert.ok(pv.counts.errors > 0); assert.ok(!/SENTINEL|EMP002|nope|0123456789/.test(JSON.stringify(Core.previewRecord(pv))));
+});
+
+
+/* ================= export of current data, seat flag, new templates ================= */
+const exportOf = (s, cid, json, spec) => call(s, 'labs:export', cid, Object.assign({ path: Core.API.exportData, method: 'POST', json }, spec || {}));
+const seedStaff = async (s, cid, rows) => { const pv = await previewOf(s, cid, oneStaff(rows)); return applyOf(s, cid, pv, {}); };
+t('export: one template comes back as a file with only the real rows, no blank rows, nothing else', async () => {
+  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001'), cid = { companyId: c.companyId };
+  await seedStaff(s, cid, [['EMP002', 'Aisyah', 'a@x.test', '0123456789', '', '', ''], ['EMP003', 'Lim', 'l@x.test', '0123456780', '', '', '']]);
+  const r = await exportOf(s, cid, Core.exportBody('staff'));
+  const f = Core.exportFile(r.data, 'staff.csv'); assert.strictEqual(f.fileName, 'staff.csv'); assert.ok(f.blob.size > 0);
+  const text = Buffer.from(r.data.base64, 'base64').toString();
+  const lines = text.split('\n').filter((l, i) => i > 0); // first line is the TEMPLATE marker of the fake spreadsheet
+  assert.strictEqual(lines[0], 'Staff ID,Name,Email,Phone,Reports to,Job level,Deputy'); assert.strictEqual(lines.filter(Boolean).length, 3, 'header plus 2 real rows');
+  assert.ok(!text.split('\n').slice(0, -1).some(l => l.trim() === '' || /^,+$/.test(l)), 'no blank rows');
+  assert.ok(/EMP002/.test(text) && /EMP003/.test(text));
+});
+t('export: everything comes back as a zip holding only templates that have data', async () => {
+  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001'), cid = { companyId: c.companyId };
+  await assert.rejects(exportOf(s, cid, Core.exportBody('')), e => e.status === 404, 'a company with no data has nothing to download');
+  await seedStaff(s, cid, [['EMP002', 'Aisyah', 'a@x.test', '0123456789', '', '', '']]);
+  const r = await exportOf(s, cid, Core.exportBody('')); const f = Core.exportFile(r.data, 'company-data.zip');
+  assert.strictEqual(f.fileName, 'company-data.zip'); const entries = Mock.readZip(Buffer.from(r.data.base64, 'base64'));
+  assert.deepStrictEqual(entries.map(e => e.name), ['staff.csv']); assert.ok(!entries.some(e => e.text.split('\n').some((l, i, a) => l.trim() === '' && i < a.length - 1)));
+  assert.deepStrictEqual(Core.exportBody(''), { all: true }); assert.deepStrictEqual(Core.exportBody('taxes'), { templateId: 'taxes' });
+});
+t('export: wrong scope, expired token, reused token, another company and bad bodies are all refused with the server text', async () => {
+  Core.forgetAwake(); const s = newServer(); const a = await createCompany(s, 'PRJ-2026-001'), b = await createCompany(s, 'PRJ-2026-002', { loginCode: 'KEDAI02', registrationNumber: '202301099999' });
+  await assert.rejects(call(s, 'labs:summary', { companyId: a.companyId }, { path: Core.API.exportData, method: 'POST', json: { all: true } }), e => e.status === 403, 'a summary token cannot export');
+  await assert.rejects(exportOf(s, { companyId: a.companyId }, { all: true }, { token: mint({ scope: 'labs:templates', companyId: a.companyId }) }), e => e.status === 403);
+  const tok = mint({ scope: 'labs:export', companyId: a.companyId });
+  await seedStaff(s, { companyId: a.companyId }, [['EMP002', 'Aisyah', 'a@x.test', '0123456789', '', '', '']]);
+  await exportOf(s, { companyId: a.companyId }, { all: true }, { token: tok });
+  await assert.rejects(exportOf(s, { companyId: a.companyId }, { all: true }, { token: tok }), e => e.status === 401 && e.data && e.data.code === 'reused', 'single use');
+  await assert.rejects(exportOf(s, { companyId: a.companyId }, { templateId: 'staff', companyId: b.companyId }), e => e.status === 403, 'body names another company');
+  await assert.rejects(exportOf(s, { companyId: a.companyId }, {}), e => e.status === 400);
+  await assert.rejects(exportOf(s, { companyId: a.companyId }, { templateId: 'nope' }), e => e.status === 404);
+  const late = newServer({ now: () => Date.now() + 11 * 60000 }); late.mock.state.companies = s.mock.state.companies;
+  await assert.rejects(exportOf(late, { companyId: a.companyId }, { all: true }), e => e.status === 401, 'expired after 10 minutes');
+});
+t('export: an empty or missing file in the answer is an error, nothing is downloaded', () => {
+  assert.throws(() => Core.exportFile({ fileName: 'a.csv' }, 'x.csv'), /did not send a file/);
+  assert.throws(() => Core.exportFile({ base64: '' }, 'x.csv'), /did not send a file/);
+  assert.strictEqual(Core.exportFile({ filename: 'a/b.csv', base64: Buffer.from('x').toString('base64') }, 'x.csv').fileName, 'a_b.csv', 'unsafe path characters are removed');
+});
+t('seat flag: summary overSeatLimit and overBy are read, shown only when true, and clear when the product stops saying it', async () => {
+  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001', { seatLimit: '2' }), cid = { companyId: c.companyId };
+  const read = async () => Core.summariseCompany((await call(s, 'labs:summary', cid, { path: Core.API.summary })).data);
+  let sum = await read(); assert.strictEqual(sum.overSeatLimit, false); assert.strictEqual(sum.overBy, 0);
+  s.mock.state.companies[c.companyId].seatsUsed = 5;
+  sum = await read(); assert.strictEqual(sum.overSeatLimit, true); assert.strictEqual(sum.overBy, 3);
+  await call(s, 'labs:entitlements', cid, { path: Core.API.entitlements, method: 'POST', json: { extraSeats: 3 } }).catch(e => assert.match(e.message, /seats are in use|below/, 'raising is allowed'));
+  s.mock.state.companies[c.companyId].extraSeats = 3;
+  sum = await read(); assert.strictEqual(sum.overSeatLimit, false, 'cleared once seats cover the accounts'); assert.strictEqual(sum.overBy, 0);
+  assert.strictEqual(Core.summariseCompany({ overSeatLimit: 'true', overBy: 4 }).overSeatLimit, false, 'only a real true counts');
+  assert.strictEqual(Core.summariseCompany({ entitlements: null }).overSeatLimit, false, 'an older server with no field shows nothing');
+  assert.strictEqual(Core.summariseCompany({ overSeatLimit: true, overBy: -2 }).overBy, 0);
+});
+t('templates: taxes and the staff reporting columns appear from the templates route with no change in Labs', async () => {
+  Core.forgetAwake(); const s = newServer(); const c = await createCompany(s, 'PRJ-2026-001');
+  const list = Core.normaliseTemplates((await call(s, 'labs:templates', { companyId: c.companyId }, { path: Core.API.templates + '?include=files' })).data);
+  assert.ok(list.some(x => x.key === 'taxes' && x.name === 'Taxes' && x.description)); const staff = list.find(x => x.key === 'staff');
+  assert.ok(staff && staff.columns.some(col => /reports to/i.test(col.header)) && staff.columns.some(col => /job level/i.test(col.header)) && staff.columns.some(col => /deputy/i.test(col.header)));
 });
 
 process.on('exit', () => { if (pass !== queue.length) { console.log('FAIL only ' + pass + ' of ' + queue.length + ' tests finished'); process.exitCode = 1; } });

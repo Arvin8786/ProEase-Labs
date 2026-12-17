@@ -97,3 +97,9 @@ Everything here is per product, from the registry, Plans and capabilities. Nothi
 5. **Daily job (once)**: *ProEase CMS → Billing: install the daily job*. It runs every morning about 7 am Malaysia time. It is safe to run again. *Billing: run now* does the same on demand.
 6. **Redeploy** the Apps Script web app (*Deploy → Manage deployments → Edit → New version*) after pasting the new `.gs` files (`Billing.gs`, `Revisions.gs` are new), then run *1. Set up / repair tabs*. That only adds the new tabs and columns and edits nothing existing.
 7. **Suspend and reactivate** are recorded for every product. Only products whose connector has `set_status` can be told; `set_entitlements` is needed for plan/seat pushes. You tap *Send to product* in the Billing tab, because the sheet script never calls a product itself.
+
+## 6. Capabilities for download and the seat flag
+
+- `export_data`: lets the owner use *Customer setup → Download current data* for this product (one template or everything as a zip). The product must implement `POST /api/labs/company/export` with scope `labs:export`. Leave it out of the product's `Capabilities` list and the section does not appear. A blank list means every capability the connector has, so add an explicit list to a product that cannot export.
+- `summary`: the product's summary may carry `overSeatLimit` and `overBy`. When true, Labs shows a red card on the project, a line in the Overview and a problem in the Billing health view. It clears by itself.
+- New templates appear from the product's templates route; nothing to add in Labs.

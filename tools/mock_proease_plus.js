@@ -14,13 +14,16 @@
 //   entitlements POST company/entitlements, scope labs:entitlements, any of { tier, seatLimit, extraSeats, branchLimit, plan, modules } ->
 //               { companyId, entitlements:{ tier, plan, modules, branchLimit, seatLimit, extraSeats, seatsUsed, seatsAllowed } }; 400 on a refused change
 //   staff preview carries seats { allowed, used, adds, over }; excess is also a file error, so canApply is false
-//   summary     loginCode at top level, entitlements{...} for seats and plan
+//   export      POST company/export, scope labs:export, body { templateId } or { all: true } -> 200 { fileName, contentType, base64 } (one file,
+//               or a zip for all). Only the company's real rows, never blank rows. 400 for a bad body, 404 for an unknown template.
+//               ASSUMED from the Labs brief: ProEase_Plus foundation (dcd2615) has no export route yet. Confirm names against docs/GO_LIVE.md.
+//   summary     overSeatLimit (true/false) and overBy (number) join the summary; loginCode at top level, entitlements{...} for seats and plan
 // The spreadsheet itself is faked: a "filled template" is a text file whose first line is  TEMPLATE:<id>  followed by a header
 // row and data rows (first column is the key). Everything else (status codes, JSON shapes, 30 minute previews that are lost
 // on a restart, one-use nonces, project-code binding) follows the real server.
 const crypto = require('crypto');
 
-const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner'];
+const SCOPES = ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner', 'labs:export'];
 const PRESETS = ['cafe', 'restaurant', 'hawker', 'grocery', 'supermarket', 'generalRetail', 'generalTrading'];
 const TIERS = ['starter', 'small', 'growing', 'chain'];
 // Ids, labels and key headers as in src/core/bulk/registry.ts (labsTemplates() leaves out payslipHistory and custom sets).
@@ -31,10 +34,27 @@ const TEMPLATES = [
   { id: 'products', label: 'Products', description: 'Items you sell or stock.', schemaVersion: 1, keyHeader: 'SKU', headers: ['SKU', 'Name', 'Price'] },
   { id: 'contacts', label: 'Contacts (vendors)', description: 'Suppliers and their contact details.', schemaVersion: 1, keyHeader: 'Vendor code', headers: ['Vendor code', 'Name'] },
   { id: 'leaveBalances', label: 'Leave balances', description: 'Days of leave each person has, by staff ID.', schemaVersion: 1, keyHeader: 'Staff ID', headers: ['Staff ID', 'Days'] },
-  { id: 'staff', label: 'Staff records', description: 'Update people already in the company, by staff ID.', schemaVersion: 1, keyHeader: 'Staff ID', headers: ['Staff ID', 'Name', 'Email', 'Phone'] },
+  { id: 'staff', label: 'Staff records', description: 'Update people already in the company, by staff ID.', schemaVersion: 1, keyHeader: 'Staff ID', headers: ['Staff ID', 'Name', 'Email', 'Phone', 'Reports to', 'Job level', 'Deputy'] },
+  { id: 'taxes', label: 'Taxes', description: 'Tax codes and rates used on sales and purchases.', schemaVersion: 1, keyHeader: 'Tax code', headers: ['Tax code', 'Name', 'Rate'] },
 ];
 const TTL = 30 * 60 * 1000, MAX_LIFETIME = 10 * 60 * 1000, SKEW = 60 * 1000;
 const b64u = b => Buffer.from(b).toString('base64url');
+/** A tiny store-only zip (no compression) so tests can read the entries back without a dependency. */
+function crc32(buf) { let c, crc = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) { c = (crc ^ buf[i]) & 0xFF; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; crc = (crc >>> 8) ^ c; } return (crc ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {
+  const parts = [], central = []; let offset = 0;
+  files.forEach(f => {
+    const name = Buffer.from(f.name), data = Buffer.from(f.data), crc = crc32(data);
+    const head = Buffer.alloc(30); head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt32LE(crc, 14); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(name.length, 26);
+    parts.push(head, name, data);
+    const cd = Buffer.alloc(46); cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(data.length, 24); cd.writeUInt16LE(name.length, 28); cd.writeUInt32LE(offset, 42);
+    central.push(cd, name); offset += head.length + name.length + data.length;
+  });
+  const cdBuf = Buffer.concat(central), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cdBuf.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat(parts.concat([cdBuf, end]));
+}
+/** Reads back the names and texts of a store-only zip made by makeZip. */
+function readZip(buf) { const out = []; let p = 0; while (buf.readUInt32LE(p) === 0x04034b50) { const size = buf.readUInt32LE(p + 18), n = buf.readUInt16LE(p + 26); out.push({ name: buf.slice(p + 30, p + 30 + n).toString(), text: buf.slice(p + 30 + n, p + 30 + n + size).toString() }); p += 30 + n + size; } return out; }
 
 function create(opts) {
   const o = Object.assign({ secret: '', now: () => Date.now(), origin: '' }, opts);
@@ -228,10 +248,23 @@ function create(opts) {
       const act = newActivation(c); S.audit.push({ at: o.now(), companyId: a.companyId, code: '8526', projectCode: a.projectCode });
       return reply(200, { companyId: a.companyId, ownerStaffId: c.ownerStaffId, loginCode: c.loginCode, ownerUsername: c.ownerUsername, ownerActivation: { code: act.code, url: act.url } });
     }
+    if (M === 'POST' && P === '/api/labs/company/export') {
+      const a = auth(h, 'labs:export', 'required', q, req.json); if (a.status) return a;
+      const b = req.json || {}, d = S.data[a.companyId] || {};
+      const fileOf = t => ({ name: t.id + '.csv', data: 'TEMPLATE:' + t.id + '\n' + [t.headers.join(',')].concat(Object.keys(d[t.id] || {}).map(k => d[t.id][k]).filter(r => String(r).replace(/,/g, '').trim() !== '')).join('\n') + '\n' });
+      if (b.all === true) {
+        const files = TEMPLATES.filter(t => Object.keys(d[t.id] || {}).length).map(fileOf);
+        if (!files.length) return err(404, 'This company has no data to export yet.', 'no_data');
+        return reply(200, { fileName: 'company-data.zip', contentType: 'application/zip', base64: makeZip(files).toString('base64') });
+      }
+      if (typeof b.templateId !== 'string' || !b.templateId) return err(400, 'Send { templateId } or { all: true }.');
+      const t = TEMPLATES.find(x => x.id === b.templateId); if (!t) return err(404, 'No such template.');
+      const f = fileOf(t); return reply(200, { fileName: f.name, contentType: 'text/csv', base64: Buffer.from(f.data).toString('base64') });
+    }
     if (M === 'GET' && P === '/api/labs/company/summary') {
       const a = auth(h, 'labs:summary', 'required', q); if (a.status) return a;
       const c = a.company, counts = {}; TEMPLATES.forEach(t => { counts[t.id] = Object.keys((S.data[c.id] || {})[t.id] || {}).length; });
-      return reply(200, { companyId: c.id, labsProjectCode: c.labsProjectCode, name: c.businessName, loginCode: c.loginCode, entitlements: entitlementsOf(c), status: c.status, stage: c.stage, expectedDate: c.expectedDate, contactLine: c.contactLine, plan: c.plan, country: c.country, plannedBranches: c.plannedBranches, createdAt: c.createdAt, readyAt: null, counts, history: c.history.slice(-50).reverse() });
+      return reply(200, { companyId: c.id, labsProjectCode: c.labsProjectCode, name: c.businessName, loginCode: c.loginCode, entitlements: entitlementsOf(c), overSeatLimit: seatsAllowed(c) !== null && c.seatsUsed > seatsAllowed(c), overBy: seatsAllowed(c) === null ? 0 : Math.max(0, c.seatsUsed - seatsAllowed(c)), status: c.status, stage: c.stage, expectedDate: c.expectedDate, contactLine: c.contactLine, plan: c.plan, country: c.country, plannedBranches: c.plannedBranches, createdAt: c.createdAt, readyAt: null, counts, history: c.history.slice(-50).reverse() });
     }
     if (M === 'POST' && P === '/api/labs/company/entitlements') {
       const a = auth(h, 'labs:entitlements', 'required', q, req.json); if (a.status) return a;
@@ -278,4 +311,4 @@ function fetchFor(mock, origin) {
   };
 }
 
-module.exports = { create, fetchFor, SCOPES, PRESETS, TIERS, TEMPLATES };
+module.exports = { create, fetchFor, makeZip, readZip, SCOPES, PRESETS, TIERS, TEMPLATES };

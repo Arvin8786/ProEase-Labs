@@ -17,8 +17,8 @@
   // The product a project without a Product_Slug belongs to: ProEase+, exactly as before the registry existed.
   var LEGACY = { slug: '', name: 'ProEase+', connector: 'proease-plus', type: 'software_product' };
   // Which capability a panel needs. "plan", "stages" and "timeline" need none.
-  var PANEL_CAPS = { company: 'create_account', files: 'import_data', history: 'import_data', ready: 'set_status', entitlements: 'set_entitlements', counts: 'summary' };
-  var OPS = { createAccount: 'create_account', restoreOwner: 'create_account', templates: 'import_data', importPreview: 'import_data', importApply: 'import_data', importReport: 'import_data', setEntitlements: 'set_entitlements', setStatus: 'set_status', summary: 'summary' };
+  var PANEL_CAPS = { company: 'create_account', files: 'import_data', history: 'import_data', exportData: 'export_data', ready: 'set_status', entitlements: 'set_entitlements', counts: 'summary' };
+  var OPS = { createAccount: 'create_account', restoreOwner: 'create_account', templates: 'import_data', importPreview: 'import_data', importApply: 'import_data', importReport: 'import_data', exportData: 'export_data', setEntitlements: 'set_entitlements', setStatus: 'set_status', summary: 'summary' };
 
   function slugOf(project) { return String(project && project.Product_Slug || '').trim(); }
   function productOf(reg, project) {

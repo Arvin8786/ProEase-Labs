@@ -38,7 +38,7 @@ var SETUP_ = {
   STAGES: ['Approved', 'Kickoff', 'Configuring', 'Data import', 'Testing with client', 'Go-live', 'Handover'],
   FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Previewed', 'Imported', 'Checked'],
   MANUAL_FILE_STATUSES: ['Not sent', 'Sent', 'Received', 'Checked'],
-  SCOPES: ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner'],
+  SCOPES: ['labs:company', 'labs:templates', 'labs:import:preview', 'labs:import:apply', 'labs:import:report', 'labs:status', 'labs:summary', 'labs:entitlements', 'labs:restoreOwner', 'labs:export'],
   STATUS_APPROVED: 'Approved',
   STATUS_SETUP: 'Setup',
   STATUS_READY: 'Ready'
@@ -156,6 +156,7 @@ function setupTemplateKey_(value) {
  *   labs:status          company exists; "ready" only after the checklist and payment are confirmed, "setup" only from Ready.
  *                        The status body (stage text, target date, contact line) is built here from the project, not by the browser.
  *   labs:summary         company exists
+ *   labs:export          company exists and the product has the export_data capability (owner only, like every scope)
  *   labs:restoreOwner    company exists and a typed reason (8 to 200 characters); the reason is held in the pending marker so the log entry
  *                        can only be written for the request that was signed
  */
