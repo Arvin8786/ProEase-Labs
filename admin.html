@@ -69,6 +69,7 @@
         <a href="#payments-panel" data-view-link="payments" class="admin-nav-link" data-owner-only><span>✓</span>Payments</a>
         <a href="#intake-panel" data-view-link="intake" class="admin-nav-link"><span>✎</span>New project requests</a>
         <a href="#projects-panel" data-view-link="projects" class="admin-nav-link"><span>▦</span>Businesses &amp; projects</a>
+        <a href="#billing-panel" data-view-link="billing" class="admin-nav-link"><span>₪</span>Billing</a>
         <a href="#setup-panel" data-view-link="setup" class="admin-nav-link" data-owner-only><span>⚙</span>Customer setup</a>
         <a href="#bijak-panel" data-view-link="bijak" class="admin-nav-link" data-owner-only><span>✦</span>BijakLearn Junior</a>
         <a href="#features-panel" data-view-link="features" class="admin-nav-link" data-owner-only><span>＋</span>Website features</a>
@@ -222,6 +223,11 @@
           </form>
           <div class="request-list" id="request-list"><div class="empty">Sign in and refresh to load requests.</div></div>
         </section>
+        <section class="panel" id="billing-panel" data-view="billing" aria-labelledby="billing-title">
+          <div class="panel-head"><div><p class="eyebrow">BILLING</p><h2 id="billing-title">Subscriptions, schedules and invoices</h2></div>
+            <label>Product <select id="billing-product"><option value="">All products</option></select></label> <button class="button small ghost" id="billing-run" type="button" data-owner-only>Run billing now</button></div>
+          <div id="billing-body"></div>
+        </section>
         <section class="panel payments-panel" id="payments-panel" data-view="payments" data-owner-only aria-labelledby="payments-title">
           <div class="panel-head"><div><span class="section-kicker">FINANCE</span><h2 id="payments-title">Payments</h2><p>Invoices from accepted quotations and every payment against them. Unpaid invoices turn red 1 day before they are due. Record direct payments (bank transfer, cash, cheque) here too.</p></div></div>
           <div class="pay-toolbar">
@@ -303,11 +309,12 @@
   <script src="./assets/js/intake-prefill.js?v=20261213b"></script>
   <script src="./assets/js/billing.js?v=20261213b"></script>
   <script src="./assets/js/customer-lookup.js?v=20261213b"></script>
-  <script src="./assets/js/admin.js?v=20261217a"></script>
+  <script src="./assets/js/admin.js?v=20261218a"></script>
   <script src="./assets/js/bijak-admin-tab.js?v=20261213e"></script>
   <script src="./assets/js/connectors.js?v=20261217a"></script>
   <script src="./assets/js/setup-core.js?v=20261217a"></script>
-  <script src="./assets/js/setup.js?v=20261217a"></script>
+  <script src="./assets/js/setup.js?v=20261218a"></script>
   <script src="./assets/js/registry-ui.js?v=20261217a"></script>
+  <script src="./assets/js/billing-admin.js?v=20261218a"></script>
 </body>
 </html>

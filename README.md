@@ -77,6 +77,16 @@ Labs is the business controller for every ProEase project. A product is **config
 
 Tests: `for f in tools/test_*.js; do node $f; done` (the registry proof is `tools/test_registry.js`, the browser side `tools/test_connectors.js`).
 
+## Billing, subscriptions and quote negotiation (Phase B)
+
+New tabs (created by *1. Set up / repair tabs*, additive only): `Subscriptions`, `Payment_Schedules`, `Billing_Timeline`, `Billing_Reminders`. `Plans` gains price columns; `Quotations` gains `Doc_Kind`, `Billing_Ref`, `Billing_Period`, `Billing_Meta_JSON`, `Revision`, `Root_Quote_ID`, `Superseded_By`, `Negotiation_JSON`. Every billing invoice is a `Quotations` row, so invoice numbers, PDFs, DuitNow QR, ToyyibPay and receipts work unchanged. No card or bank details are stored.
+
+- **Settings** (`Company_Profile`): `billing_tax_rate` (default 0), `billing_invoice_lead_days` (default 7).
+- **Daily job**: menu *ProEase CMS → Billing: install the daily job* (once). Idempotent; reminders at 7 days before, on the due date, and 3, 7, 14 days overdue. WhatsApp is a *Send today* list in the Billing tab; nothing is sent automatically.
+- **Suspend** is never automatic: after the grace days the subscription shows *Suspend?* and only the owner approves. Reactivation after payment needs one tap on *Send to product*.
+- **Quote negotiation**: the customer page has *Request changes*; the owner issues `QT-xxxx-R2` from the Quotations list. Old links open the latest revision.
+- **Redeploy**: paste `Billing.gs` and `Revisions.gs` with the other scripts, deploy a new version, then run the repair action. See `docs/ADD_A_PRODUCT.md`, section 5.
+
 ## Hosting
 The project is a static site with the repository root as its publish directory and no build command. Set the Apps Script URL in `assets/js/config.js` before publishing.
 

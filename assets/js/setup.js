@@ -694,6 +694,8 @@
     el('setup-months').addEventListener('input', syncTarget); el('setup-start').addEventListener('input', syncTarget);
   });
   document.addEventListener('proease:data', function () { if (A && A.isOwner()) { if (selected && !project()) selected = ''; render(); } });
+  window.ProEaseSetupSelected = function () { return selected; };
+  window.ProEaseSetupSeats = function (id) { return summaries[id] && summaries[id].entitlements || null; };
   document.addEventListener('proease:signout', function () { selected = ''; templates = {}; templateErrors = {}; previews = {}; picked = {}; summaries = {}; summaryAsked = {}; oneTime = {}; ticks = {}; if (el('setup-detail')) { el('setup-detail').textContent = ''; el('setup-list').textContent = ''; } });
   window.ProEaseSetup = {
     open: function (projectId) {

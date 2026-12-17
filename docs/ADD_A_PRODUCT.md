@@ -43,6 +43,8 @@ The first stage is where a new project starts; the last is "done" in the Overvie
 ### D. Plans (optional): `Plans`
 `sample-custom-build`, `starter`, `Starter`, *(price blank until decided)*, `monthly`, seats, entitlement names separated by `|`, `TRUE`, `10`.
 
+**Billing columns** (all optional, blank until you decide; Labs never invents a price): `Tier`, `Monthly_Price`, `Annual_Price`, `Setup_Fee`, `Extra_Branch_Monthly`, `Seat_Pack_Size`, `Seat_Pack_Price`, `Billing_Type` (`subscription` or `one-off`), `Branches_Included`. `Seats` is the seats included.
+
 ### E. Reminder wording (optional): `Message_Templates`
 `sample-custom-build`, `reminder`, "Hi {first_name}, a friendly reminder that {invoice_no} ({total}) is due {due_date}. Pay here: {link}". A blank Product_Slug row is the default for every product.
 
@@ -82,3 +84,16 @@ The server needs (generic-signed shape; ProEase+ is the reference):
 - [ ] Add the row in `Product_Registry` with `generic-signed`, the https address and (if it supports only some operations) the `Capabilities` list.
 - [ ] Set the secret from the menu; open *Customer setup* for a test project and check each card.
 - [ ] If the server has its own admin screen instead (like BijakLearn), build a server-side bridge in the style of `BijakLearn.gs` and add an entry to `REG_CONNECTOR_DEFS_` in `Registry.gs`: that is the one place code is needed, and only for a *new kind* of connector.
+
+
+## 5. Billing (subscriptions, payment schedules, reminders)
+
+Everything here is per product, from the registry, Plans and capabilities. Nothing is hard-coded to one product.
+
+1. **Fill the price columns** in `Plans` for the product. A subscription cannot start while its price is blank.
+2. **Subscriptions** (`Billing_Type` = `subscription`): open the *Billing* tab, enter the Paid project's ID, *Prefill*, check, *Start subscription*.
+3. **One-off projects** (custom builds, services): in *Billing → Payment schedule* enter the quotation and one line per milestone (`Deposit | 30% | acceptance`, `Final | 70% | stage:Handover`, `Mid | 500 | date:2027-02-01`). Stage names must be stages of the product. Each milestone makes an invoice with the normal payment link.
+4. **Reminder wording**: add `Message_Templates` rows with kind `billing_invoice`, `billing_before`, `billing_due`, `billing_overdue` for the product. Blank `Product_Slug` is the default for all products.
+5. **Daily job (once)**: *ProEase CMS → Billing: install the daily job*. It runs every morning about 7 am Malaysia time. It is safe to run again. *Billing: run now* does the same on demand.
+6. **Redeploy** the Apps Script web app (*Deploy → Manage deployments → Edit → New version*) after pasting the new `.gs` files (`Billing.gs`, `Revisions.gs` are new), then run *1. Set up / repair tabs*. That only adds the new tabs and columns and edits nothing existing.
+7. **Suspend and reactivate** are recorded for every product. Only products whose connector has `set_status` can be told; `set_entitlements` is needed for plan/seat pushes. You tap *Send to product* in the Billing tab, because the sheet script never calls a product itself.

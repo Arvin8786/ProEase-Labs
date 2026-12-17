@@ -51,6 +51,26 @@
       <p class="muted small" id="q-valid"></p>
     </section>
 
+    <section id="schedule" class="card" hidden>
+      <h2>Payment schedule</h2>
+      <p class="muted small">This project is paid in steps. Each step gets its own invoice and payment link by email when it is due.</p>
+      <ul id="schedule-list" class="schedule-list"></ul>
+    </section>
+
+    <section id="changes" class="card" hidden>
+      <h2>Request changes</h2>
+      <p class="muted" id="changes-state">Would you like something changed? Tell us and we will send a revised quotation.</p>
+      <form id="changes-form" novalidate>
+        <label for="changes-msg">What would you like changed?</label>
+        <textarea id="changes-msg" maxlength="1000" rows="3" required></textarea>
+        <label for="changes-amount">Proposed amount (optional)</label>
+        <input id="changes-amount" inputmode="decimal" maxlength="14">
+        <label for="changes-note">Discount note (optional)</label>
+        <input id="changes-note" maxlength="300">
+        <button class="btn ghost" id="changes-btn" type="submit">Send request</button>
+      </form>
+    </section>
+
     <section id="accept" class="card" hidden>
       <h2>Accept this quotation</h2>
       <p class="muted">Accepting confirms you agree to the scope and total above. We will issue your invoice straight away.</p>
@@ -119,6 +139,6 @@
   </main>
 
   <script src="./assets/js/config.js"></script>
-  <script src="./assets/js/pay.js?v=20261213a"></script>
+  <script src="./assets/js/pay.js?v=20261218a"></script>
 </body>
 </html>

@@ -121,15 +121,17 @@
     if (v.state === 'closed') return message('This quotation is no longer available', 'Please contact us if you have any questions.', true);
 
     var s = v.state;
+    renderExtras(v);
     show('accept', s === 'open');
-    show('invoice', s === 'accepted' || s === 'pending' || s === 'paid');
-    show('pay', s === 'accepted');
+    var single = v.payable !== false;
+    show('invoice', single && (s === 'accepted' || s === 'pending' || s === 'paid'));
+    show('pay', single && s === 'accepted');
     show('pending', s === 'pending');
     show('receipt', s === 'paid');
     setSteps(s === 'open' ? 'accept' : (s === 'accepted' ? 'pay' : (s === 'pending' ? 'pay' : 'done')));
     if (s === 'paid') $('steps').children[3].className = 'done';
 
-    if (s === 'accepted') {
+    if (s === 'accepted' && single) {
       $('pay-amount').textContent = money(qt.total, qt.currency);
       $('how-amount').textContent = money(qt.total, qt.currency);
       $('how-ref').textContent = v.invoiceNo || ('INV-' + qt.id);
@@ -161,6 +163,24 @@
     schedulePoll(s);
   }
 
+  /** Payment schedule, revision notice and the Request changes form. */
+  function renderExtras(v) {
+    var list = $('schedule-list'); list.textContent = '';
+    (v.schedule || []).forEach(function (m) {
+      var li = document.createElement('li');
+      li.textContent = [m.label, money(m.amount, v.quote.currency), m.when, m.status + (m.dueOn ? ' · due ' + m.dueOn : '')].filter(Boolean).join(' · ');
+      if (m.link) { li.appendChild(document.createTextNode(' ')); var a = document.createElement('a'); a.href = m.link; a.textContent = 'Pay this step'; li.appendChild(a); }
+      list.appendChild(li);
+    });
+    show('schedule', !!(v.schedule && v.schedule.length));
+    var rev = v.revision || {};
+    if (v.openedEarlier) notice('This quotation was revised. You are looking at the latest version (' + v.quote.id + '); the earlier one can no longer be accepted.', 'ok');
+    var can = v.state === 'open' && rev.canRequest !== false;
+    show('changes', can || !!rev.negotiating);
+    $('changes-form').hidden = !can;
+    $('changes-state').textContent = rev.negotiating ? 'Your request was sent. We will email you a revised quotation.' : 'Would you like something changed? Tell us and we will send a revised quotation.';
+  }
+
   function schedulePoll(s) {
     clearTimeout(state.pollTimer);
     var waiting = s === 'pending' || (s === 'accepted' && returnedFromGateway);
@@ -187,6 +207,17 @@
 
   $('tab-duitnow').addEventListener('click', function () { selectTab('duitnow'); });
   $('tab-fpx').addEventListener('click', function () { selectTab('fpx'); });
+
+  $('changes-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var msg = $('changes-msg').value.trim();
+    if (msg.length < 5) { notice('Please tell us what you would like changed.', 'err'); return; }
+    withBusy($('changes-btn'), function () {
+      return api('payRequestChanges', { message: msg, proposedAmount: $('changes-amount').value.trim(), discountNote: $('changes-note').value.trim() })
+        .then(function () { $('changes-msg').value = ''; return api('payView'); })
+        .then(function (v) { render(v); notice('Thank you. Your request was sent and we will get back to you.', 'ok'); });
+    });
+  });
 
   $('accept-form').addEventListener('submit', function (ev) {
     ev.preventDefault();

@@ -119,6 +119,7 @@
       state.enquiryChannels = data.enquiryChannels || [];
       state.company = data.company || {};
       state.registry = data.registry || null;
+      state.billing = data.billing || null;
       state.currency = (data.company && data.company.currency) || 'MYR';
       document.getElementById('feature-price-label').childNodes[0].textContent = 'Default charge (' + (state.currency === 'MYR' ? 'RM' : state.currency) + ')';
       document.getElementById('metric-projects').textContent = state.projects.length;
@@ -664,7 +665,7 @@
     var left = document.createElement('div'); left.className = 'quote-row-main';
     var label = document.createElement('span');
     var stageText = { draft: 'Draft', sent: 'Sent', expired: 'Expired', accepted: 'Accepted', paid: 'Paid', closed: q.Status || 'Closed' }[st] || q.Status || 'Draft';
-    label.textContent = [q.Quote_ID, q.Customer_Name, q.Customer_ID, stageText].filter(Boolean).join(' · ');
+    label.textContent = [q.Quote_ID, q.Customer_Name, q.Customer_ID, stageText, q.Status === 'Negotiating' ? 'Changes requested' : '', q.Status === 'Superseded' ? 'Superseded by ' + q.Superseded_By : ''].filter(Boolean).join(' · ');
     left.appendChild(label);
     if (f && (st === 'sent' || st === 'draft')) {
       var rm = document.createElement('small'); rm.className = 'quote-remark' + (f.due ? ' remark-due' : ''); rm.textContent = f.text; left.appendChild(rm);
@@ -678,6 +679,13 @@
     else if (st === 'draft') btn('WhatsApp', function () { whatsappSaved(q); });
     if (st === 'draft' || st === 'sent') { btn('Email', function () { emailSaved(q); }); btn('Pay link', function () { copyPayLink(q.Quote_ID); }); btn('Mark as accepted', function () { markAccepted(q); }); }
     if (st === 'accepted' || st === 'paid') btn('Open in Payments', function () { showView('payments'); document.getElementById('pay-filter').value = 'all'; document.getElementById('pay-search').value = q.Quote_ID; renderPayments(); });
+    if ((q.Status === 'Negotiating' || st === 'sent' || st === 'expired') && q.Status !== 'Superseded' && !q.Accepted_At) {
+      btn('Issue new revision', function () {
+        var until = window.prompt('New revision of ' + q.Quote_ID + '. Valid until (YYYY-MM-DD)?', '');
+        if (!until) return;
+        post('adminQuoteRevise', { quoteId: q.Quote_ID, changes: { validUntil: until.trim() } }).then(function (r) { showMessage(r.message || 'New revision created. Open it to change the lines.', 'success'); loadData(); }).catch(function (err) { showMessage(err.message, 'error'); });
+      });
+    }
     row.appendChild(left); row.appendChild(actions);
     return row;
   }
@@ -897,7 +905,7 @@
     document.querySelectorAll('[data-view]').forEach(function (el) { el.classList.toggle('view-hidden', el.getAttribute('data-view') !== view); });
     document.querySelectorAll('.admin-nav-link').forEach(function (item) { item.classList.toggle('active', item.getAttribute('data-view-link') === view); });
     var f = document.querySelector('.console-foot'); if (f) f.classList.toggle('view-hidden', view !== 'quotations');
-    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'], intake: ['New project requests', 'Send intake forms and read the answers.'], setup: ['Customer setup', 'Approve, set up and hand over a paying customer.'], bijak: ['BijakLearn Junior', 'The BijakLearn Junior admin console.'] }[view];
+    var T = { overview: ['Overview', 'A clear view of your businesses, customers, quotations and payments.'], requests: ['Requests', 'Review and follow up on new enquiries.'], customers: ['Customers', 'Your client book with full history.'], quotations: ['Quotations', 'Build, send and track quotations and invoices.'], payments: ['Payments', 'Review and record payments.'], projects: ['Businesses & projects', 'Websites, prototypes and administrator links.'], features: ['Website features', 'Standard options and rates.'], users: ['Team access', 'Workers and access.'], intake: ['New project requests', 'Send intake forms and read the answers.'], setup: ['Customer setup', 'Approve, set up and hand over a paying customer.'], billing: ['Billing', 'Subscriptions, payment schedules, invoices and reminders.'], bijak: ['BijakLearn Junior', 'The BijakLearn Junior admin console.'] }[view];
     if (T) { document.getElementById('page-title').textContent = T[0]; document.getElementById('page-sub').textContent = T[1]; }
     window.scrollTo(0, 0);
     document.dispatchEvent(new CustomEvent('proease:view', { detail: { view: view } }));
