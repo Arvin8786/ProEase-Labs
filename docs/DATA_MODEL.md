@@ -58,6 +58,8 @@ Built-in lists: *software_product* Approved, Kickoff, Configuring, Data import, 
 | Products (public) | Visible, Sort_Order, Slug, Product_Name, Category, … Tier1..3_*, Preview_URL | none; still published to the website |
 | Project_Links | Project_ID, Project_Name, Project_Type, Status, **Product_Slug**, Public_URL, Preview_URL, Admin_URL, Public_Listing, Sort_Order, Notes, Updated_At + setup columns Project_Code, Customer_ID, Quote_ID, Intake_ID, Setup_Status, Setup_Stage, Setup_Months, Target_Date, Approved_At, Approved_By, ProEasePlus_URL, ProEasePlus_Company_ID, Ready_At, Ready_By, Setup_Checklist_JSON, Setup_Timeline_JSON, Setup_Contact_Line | `Product_Slug` is now also filled on setup projects. Rows without a `Project_Code` are the product directory. |
 | Quotations | the 30 columns in `Seed.gs` + Customer_ID, Due_Date | **+ Project_ID, Product_Slug** (appended) |
+| Subscriptions, Payment_Schedules, Billing_Timeline, Billing_Reminders | new in Phase B (see `Billing.gs`) | created by repair, additive |
+| Quotations | **+ Doc_Kind, Billing_Ref, Billing_Period, Billing_Meta_JSON, Revision, Root_Quote_ID, Superseded_By, Negotiation_JSON** | appended by repair |
 | Enquiries_&_Requests | Timestamp, Reference, … Selected_Product, Selected_Plan … Status … + Customer_ID | none |
 | Customers | Customer_ID, Name, Company, Email, Phone, Address, Notes, Status, Created_At, Updated_At + Customer_Type, Accepted_Quotes, Sources, Last_Activity | none |
 | Intake_Requests / Intake_Questions | see `Intake.gs` (`Applies_To` on a question = product slugs, blank = everyone) | none |
